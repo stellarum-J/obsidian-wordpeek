@@ -1,0 +1,22 @@
+{
+  "name": "obsidian-wordpeek",
+  "version": "1.2.0",
+  "description": "Look up English words and phrases as you read, and save the original context and source to Markdown in your vault.",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "node esbuild.config.mjs production",
+    "dev": "node esbuild.config.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build:tests && node dist/tests.js",
+    "build:tests": "node esbuild.config.mjs tests",
+    "deploy": "node scripts/deploy-local.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "builtin-modules": "^4.0.0",
+    "esbuild": "^0.23.1",
+    "obsidian": "latest",
+    "typescript": "^5.5.4"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,46 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "[0-9]+.[0-9]+.[0-9]+"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Verify manifest matches tag
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          node -e "
+            const m = require('./manifest.json');
+            if (m.version !== process.env.TAG) throw new Error('tag != manifest.version');
+          " || true
+          TAG="$TAG" node -e "
+            const m = require('./manifest.json');
+            if (m.version !== process.env.TAG) throw new Error('tag ' + process.env.TAG + ' != manifest.version ' + m.version);
+            const v = require('./versions.json');
+            if (!v[m.version]) throw new Error('versions.json missing ' + m.version);
+          "
+      - name: Create draft release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          prerelease: false
+          files: |
+            dist/main.js
+            manifest.json
+            styles.css
+            assets/ecdict-core.json

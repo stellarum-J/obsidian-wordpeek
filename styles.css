@@ -1,0 +1,60 @@
+/* WordPeek */
+
+.wordpeek-modal .modal-content {
+  max-width: 520px;
+}
+
+.wordpeek-modal .wordpeek-phonetics {
+  color: var(--text-faint);
+  font-size: 0.85em;
+  margin: 2px 0;
+}
+
+.wordpeek-modal .wordpeek-defs {
+  margin: 6px 0;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.wordpeek-modal .wordpeek-def {
+  padding: 3px 8px;
+  margin: 1px 0;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.wordpeek-modal .wordpeek-def:hover {
+  background: var(--background-modifier-hover);
+}
+
+.wordpeek-modal .wordpeek-def.is-selected {
+  background: var(--background-modifier-active-hover);
+  color: var(--text-normal);
+}
+
+.wordpeek-modal .wordpeek-sentence {
+  width: 100%;
+  min-height: 64px;
+  font-size: 0.9em;
+  resize: vertical;
+}
+
+.wordpeek-modal .wordpeek-status {
+  color: var(--text-faint);
+  font-size: 0.8em;
+  margin: 6px 0 2px 0;
+  word-break: break-all;
+}
+
+.wordpeek-modal .wordpeek-buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+  justify-content: flex-end;
+}
+
+.wordpeek-modal .wordpeek-success div {
+  color: var(--text-faint);
+  font-size: 0.85em;
+  word-break: break-all;
+}
