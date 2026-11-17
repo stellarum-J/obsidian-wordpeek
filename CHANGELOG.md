@@ -14,6 +14,7 @@ Context collection release — collected records now preserve *where you met the
 - **Changed**: Web Viewer integration rebuilt — read-only selection probe + host-side context menu (Electron `context-menu` event), no page-writable action channel, no `userGesture`; re-injected per navigation; cleaned up on unload. Default off in public builds.
 - **Changed**: minAppVersion 1.4.0 → 1.9.0 (Web Viewer era; older versions untested).
 - **Internal**: TypeScript + esbuild rewrite (source of the 1.1.x single-file plugin), behavior tests, CI & release pipeline.
+- **Fixed** (code review round): the Web Viewer setting now actually attaches/detaches capture at runtime; sentence location uses the full selection and reports “未取得原句” instead of guessing on ambiguous matches; the web context is frozen at right-click (menu clicks no longer re-read the page); command lookups address only the frontmost Web Viewer tab; failed saves are retryable; undo no longer reports success when nothing was removed; a page title change no longer splits records across files (file identity = URL/path hash); the embedded dictionary's license notice ships inside `main.js`.
 
 ## 1.1.2
 
