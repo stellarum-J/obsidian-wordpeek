@@ -29,18 +29,21 @@ export default class WordPeekPlugin extends Plugin {
           return [];
         }
       },
+      () => {
+        try {
+          return this.app.workspace.getMostRecentLeaf();
+        } catch (e) {
+          return null;
+        }
+      },
       (ctx) => void this.openWebLookup(ctx)
     );
-
-    if (this.settings.webviewerEnabled && Platform.isDesktopApp) {
-      this.web.attachAll();
-      this.registerEvent(
-        this.app.workspace.on("layout-change", () => setTimeout(() => this.web.attachAll(), 600))
-      );
-      this.registerEvent(
-        this.app.workspace.on("active-leaf-change", () => setTimeout(() => this.web.attachAll(), 600))
-      );
-    }
+    this.syncWebCapture();
+    this.registerEvent(
+      this.app.workspace.on("layout-change", () => setTimeout(() => {
+        if (this.settings.webviewerEnabled) this.web.attachAll();
+      }, 600))
+    );
 
     // editor right-click (Live Preview editing state / source mode)
     this.registerEvent(
@@ -95,6 +98,16 @@ export default class WordPeekPlugin extends Plugin {
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
     this.repo.setFolder(this.settings.collectionFolder);
+    this.syncWebCapture();
+  }
+
+  /** The setting toggle must actually attach/detach the Web Viewer capture. */
+  syncWebCapture(): void {
+    if (this.settings.webviewerEnabled && Platform.isDesktopApp) {
+      this.web.attachAll();
+    } else {
+      this.web.detach();
+    }
   }
 
   private onReadingContextMenu(e: MouseEvent): void {

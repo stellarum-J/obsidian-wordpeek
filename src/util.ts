@@ -54,16 +54,32 @@ export function sanitizeFilename(title: string, fallback = "untitled"): string {
  * Returns null when the selection cannot be located in the block text —
  * callers must show "no sentence captured" instead of inventing one.
  */
+/**
+ * Locate `needle` inside `block`; return -1 when it is absent OR ambiguous
+ * (multiple occurrences — we cannot know which one the user selected, and
+ * guessing would fabricate the wrong sentence).
+ * Falls back to a shorter prefix only while it stays unique.
+ */
+function locateUnique(block: string, needle: string): number {
+  for (const probe of [needle, needle.slice(0, 60), needle.slice(0, 30)]) {
+    if (!probe) break;
+    const first = block.indexOf(probe);
+    if (first < 0) continue;
+    const second = block.indexOf(probe, first + probe.length);
+    if (second >= 0) return -1;
+    return first;
+  }
+  return -1;
+}
+
 export function expandSentence(blockText: string, selected: string): string | null {
   const block = normalizeSpaces(blockText);
   const needle = normalizeSpaces(selected);
   if (!block || !needle) return null;
-  const probe = needle.slice(0, 80);
-  const idx = block.indexOf(probe);
+  const idx = locateUnique(block, needle);
   if (idx < 0) return null;
-  const end = idx + needle.length;
   const before = block.slice(0, idx);
-  const after = block.slice(end);
+  const after = block.slice(idx + needle.length);
   // boundaries: sentence punctuation followed by space, so abbreviations like
   // "e.g." inside a running sentence are still best-effort (editable in UI)
   const m1 = before.match(/[^.!?。！？;；]{0,300}$/);

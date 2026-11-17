@@ -30,7 +30,15 @@ if (mode === "tests") {
     ...common,
     entryPoints: ["src/main.ts"],
     outfile: "dist/main.js",
-    banner: { js: "/* WordPeek — bundled by esbuild. Source: obsidian-wordpeek (MIT) */" },
+    // the bundled dictionary ships inside this file, so its license notice
+    // travels with every installed copy (MIT requires the notice in copies)
+    banner: {
+      js:
+        "/* WordPeek (MIT) © 2026 Masino — https://github.com/…/obsidian-wordpeek\n" +
+        " * Bundled dictionary data: ECDICT 1.0.28 — MIT License © 2017 Linwei\n" +
+        " * https://github.com/skywind3000/ECDICT — full notice: THIRD_PARTY_NOTICES.md\n" +
+        " */",
+    },
   });
   if (mode === "production") {
     await context.rebuild();

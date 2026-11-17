@@ -1,7 +1,7 @@
 import { App, TFile, Vault, normalizePath } from "obsidian";
 import { SourceRef, UsageRecord } from "./model";
-import { newFileContent, parseWords, renderBlock, renderIndex, IndexedWord } from "./markdown";
-import { hash8, sanitizeFilename, timeStr } from "../util";
+import { newFileContent, parseWords, removeBlock, renderBlock, renderIndex, resolveSourceFile, sourceKeyHash, IndexedWord } from "./markdown";
+import { sanitizeFilename, timeStr } from "../util";
 
 export type SaveOutcome = "saved" | "duplicate";
 
@@ -38,8 +38,10 @@ export class CollectionRepository {
   }
 
   filePathFor(source: SourceRef): string {
-    const key = source.kind === "web" ? source.url ?? "" : source.path ?? "";
-    return normalizePath(`${this.folder}/记录/${sanitizeFilename(source.title)}--${hash8(key)}.md`);
+    const dir = normalizePath(`${this.folder}/记录`);
+    const keyHash = sourceKeyHash(source);
+    const files = this.app.vault.getMarkdownFiles().map((f) => f.path);
+    return normalizePath(resolveSourceFile(files, dir, keyHash, sanitizeFilename(source.title)));
   }
 
   async save(rec: UsageRecord, includeDate = false): Promise<{ outcome: SaveOutcome; path: string; block: string }> {
@@ -71,17 +73,13 @@ export class CollectionRepository {
     return this.enqueue(path, async () => {
       const file = this.app.vault.getAbstractFileByPath(path);
       if (!(file instanceof TFile)) return "modified";
-      return await this.app.vault.process(file, (content) => {
-        const needle = block.trimEnd();
-        const idx = content.indexOf(needle);
-        if (idx < 0) return content;
-        let start = idx;
-        // swallow the blank line that preceded the block, if present
-        if (start > 0 && content[start - 1] === "\n" && content[start - 2] === "\n") start -= 1;
-        let end = idx + needle.length;
-        while (end < content.length && content[end] === "\n") end += 1;
-        return content.slice(0, start) + content.slice(end);
-      }).then(() => "undone" as const);
+      let removed = false;
+      await this.app.vault.process(file, (content) => {
+        const r = removeBlock(content, block);
+        removed = r.removed;
+        return r.content;
+      });
+      return removed ? ("undone" as const) : ("modified" as const);
     }).catch(() => "modified" as const);
   }
 

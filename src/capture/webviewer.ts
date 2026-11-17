@@ -17,12 +17,18 @@ export interface WebContext {
  * - the primary trigger is the Electron webview `context-menu` event handled
  *   on the host side: we preventDefault() the guest menu and show our own
  *   Obsidian Menu — user intent therefore always originates in the host;
+ * - the page context is FROZEN at right-click time (a Promise captured in the
+ *   event handler), never re-read when the user clicks the menu item — so a
+ *   navigation or a selection change between the two clicks cannot mix
+ *   another page's data into the lookup;
+ * - command-triggered lookups only ever address the FRONTMOST Web Viewer leaf
+ *   and read the live selection at command time;
  * - executeJavaScript is always called with userGesture=false;
  * - sentence extraction runs as a fixed read-only script that returns plain
  *   data (selection + flattened block text + title + url); the host computes
  *   the sentence boundaries itself;
- * - every navigation re-injects the probe, so snapshots never survive a page
- *   change; the host also validates that the snapshot URL matches the page.
+ * - every navigation re-injects the probe and clears frozen contexts;
+ * - plugin unload removes all listeners and the in-page probe.
  */
 
 const PROBE_SCRIPT =
@@ -77,19 +83,24 @@ const CONTEXT_SCRIPT =
   'title: (document.title || "").slice(0, 200), url: location.href });' +
   "})()";
 
-const URL_SCRIPT = "location.href";
-
 interface Attachment {
   webview: any;
   handlers: Array<[string, EventListenerOrEventListenerObject]>;
-  onNavigate: () => void;
+}
+
+/** Context frozen at right-click time; resolved before the menu item runs. */
+interface FrozenContext {
+  sel: string;
+  ctx: Promise<WebContext | null>;
 }
 
 export class WebViewerCapture {
   private attachments = new Map<any, Attachment>();
+  private frozen = new Map<any, FrozenContext>();
 
   constructor(
     private getLeaves: () => any[],
+    private getMostRecentLeaf: () => any,
     private onLookup: (ctx: WebContext) => void
   ) {}
 
@@ -118,30 +129,44 @@ export class WebViewerCapture {
       webview.addEventListener(type, fn);
       handlers.push([type, fn]);
     };
-    const reinject = () => this.inject(webview);
+    const reinject = () => {
+      this.frozen.delete(webview); // a navigation invalidates frozen contexts
+      void this.inject(webview);
+    };
     on("did-navigate", reinject);
     on("did-navigate-in-page", reinject);
-    on("context-menu", ((e: any) => {
-      const params = e?.params;
-      if (!params?.selectionText || !String(params.selectionText).trim()) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const sel = String(params.selectionText).replace(/\s+/g, " ").trim().slice(0, 300);
-      const menu = new Menu();
-      menu.addItem((item) =>
-        item
-          .setTitle("📖 查词释义")
-          .setIcon("book-open")
-          .onClick(() => void this.lookup(webview, sel))
-      );
-      const rect = webview.getBoundingClientRect?.() ?? { left: 0, top: 0 };
-      menu.showAtPosition({
-        x: rect.left + (Number(params.x) || 0),
-        y: rect.top + (Number(params.y) || 0),
-      });
-    }) as EventListener);
-    this.attachments.set(webview, { webview, handlers, onNavigate: reinject });
-    this.inject(webview);
+    on(
+      "context-menu",
+      ((e: any) => {
+        const params = e?.params;
+        if (!params?.selectionText || !String(params.selectionText).trim()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const sel = String(params.selectionText).replace(/\s+/g, " ").trim().slice(0, 300);
+        // freeze the context NOW — the selection belongs to this exact moment
+        const frozen: FrozenContext = { sel, ctx: this.readContext(webview) };
+        this.frozen.set(webview, frozen);
+        const menu = new Menu();
+        menu.addItem((item) =>
+          item
+            .setTitle("📖 查词释义")
+            .setIcon("book-open")
+            .onClick(async () => {
+              const p = this.frozen.get(webview);
+              this.frozen.delete(webview);
+              const ctx = p ? await p.ctx : null;
+              this.emit(ctx && ctx.sel ? ctx : { sel, url: "" });
+            })
+        );
+        const rect = webview.getBoundingClientRect?.() ?? { left: 0, top: 0 };
+        menu.showAtPosition({
+          x: rect.left + (Number(params.x) || 0),
+          y: rect.top + (Number(params.y) || 0),
+        });
+      }) as EventListener
+    );
+    this.attachments.set(webview, { webview, handlers });
+    void this.inject(webview);
   }
 
   private async inject(webview: any): Promise<void> {
@@ -152,56 +177,60 @@ export class WebViewerCapture {
     }
   }
 
-  /** Menu/command entry: validate freshness, extract context, hand to host. */
-  async lookup(webview: any, menuSel: string | null): Promise<void> {
-    let ctx: WebContext | null = null;
+  private async readContext(webview: any): Promise<WebContext | null> {
     try {
       const raw = await webview.executeJavaScript(CONTEXT_SCRIPT, false);
-      if (raw && raw !== "null") ctx = JSON.parse(raw) as WebContext;
+      if (raw && raw !== "null") return JSON.parse(raw) as WebContext;
     } catch (e) {
       console.warn("WordPeek: 原句提取失败", e);
     }
-    if (!ctx || !ctx.sel) {
-      // fall back to the selection recorded at right-click time
-      let url = "";
-      try {
-        url = String((await webview.executeJavaScript(URL_SCRIPT, false)) ?? "");
-      } catch (e) {
-        /* ignore */
-      }
-      if (menuSel) ctx = { sel: menuSel, url, title: "" };
-    }
-    if (!ctx || !ctx.sel) {
+    return null;
+  }
+
+  private emit(ctx: WebContext): void {
+    if (!ctx.sel) {
       new Notice("WordPeek：网页中没有选中的文字");
       return;
     }
     this.onLookup(ctx);
   }
 
-  /** Command entry: read the probe snapshot from the most recent webview. */
+  /**
+   * Command entry. Only the FRONTMOST Web Viewer leaf is addressed — a
+   * background tab's stale selection must never be queried.
+   */
   async lookupFromCommand(): Promise<boolean> {
-    const targets = [...this.attachments.keys()];
-    if (!targets.length) return false;
-    for (const webview of targets.reverse()) {
-      let snapshot: any = null;
-      try {
-        const raw = await webview.executeJavaScript(
-          '(window.__wpSnapshot ? JSON.stringify(window.__wpSnapshot) : "null")',
-          false
-        );
-        snapshot = raw && raw !== "null" ? JSON.parse(raw) : null;
-      } catch (e) {
-        continue;
+    const webview = this.getActiveWebview();
+    if (!webview) {
+      if (this.attachments.size > 0) {
+        new Notice("WordPeek：内置浏览器不在前台");
+        return true;
       }
-      if (!snapshot?.sel) continue;
-      await this.lookup(webview, String(snapshot.sel));
+      return false; // no Web Viewer at all → caller may fall back
+    }
+    const ctx = await this.readContext(webview);
+    if (!ctx || !ctx.sel) {
+      new Notice("WordPeek：内置浏览器里没有选中文字");
       return true;
     }
-    new Notice("WordPeek：内置浏览器里没有选中文字");
+    this.onLookup(ctx);
     return true;
   }
 
+  private getActiveWebview(): any | null {
+    try {
+      const leaf = this.getMostRecentLeaf();
+      if (!leaf || leaf.view?.getType?.() !== "webviewer") return null;
+      const container = leaf.view?.containerEl;
+      const webview = container ? container.querySelector("webview") : null;
+      return webview && this.attachments.has(webview) ? webview : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
   detach(): void {
+    this.frozen.clear();
     for (const att of this.attachments.values()) {
       for (const [type, fn] of att.handlers) {
         try {

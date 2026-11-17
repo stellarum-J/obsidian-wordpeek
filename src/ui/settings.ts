@@ -2,8 +2,14 @@ import { App, PluginSettingTab, Setting } from "obsidian";
 import { WordPeekSettings } from "../settings";
 import { t } from "../i18n";
 
+interface PluginHost {
+  settings: WordPeekSettings;
+  saveSettings(): Promise<void>;
+  syncWebCapture(): void;
+}
+
 export class WordPeekSettingTab extends PluginSettingTab {
-  constructor(app: App, private plugin: { settings: WordPeekSettings; saveSettings(): Promise<void> }) {
+  constructor(app: App, private plugin: PluginHost) {
     super(app, plugin as any);
   }
 

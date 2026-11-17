@@ -1,5 +1,5 @@
 import { UsageRecord } from "./model";
-import { dateStr, escapeInlineValue, escapeYamlValue, timeStr } from "../util";
+import { dateStr, escapeInlineValue, escapeYamlValue, hash8, timeStr } from "../util";
 
 /** Frontmatter + skeleton for a fresh per-source collection file. */
 export function newFileContent(rec: UsageRecord, firstBlock: string): string {
@@ -71,6 +71,46 @@ export function parseWords(content: string, file: string): IndexedWord[] {
     }
   }
   return out;
+}
+
+/**
+ * Resolve the record file for a source. File identity is the URL/path
+ * fingerprint (§4: URL identity is independent of the filename), so a page
+ * whose <title> changed keeps writing to its existing file; the slug part is
+ * readability only and is assigned when the file is first created.
+ */
+export function resolveSourceFile(files: string[], dir: string, keyHash: string, slug: string): string {
+  const prefix = dir ? dir + "/" : "";
+  const suffix = `--${keyHash}.md`;
+  const hit = files.find((f) => f.startsWith(prefix) && f.endsWith(suffix));
+  if (hit) return hit;
+  return `${prefix}${slug}--${keyHash}.md`;
+}
+
+export function sourceKeyHash(source: Pick<SourceRefLike, "kind" | "url" | "path">): string {
+  const key = source.kind === "web" ? source.url ?? "" : source.path ?? "";
+  return hash8(key);
+}
+
+interface SourceRefLike {
+  kind: "web" | "note";
+  url?: string;
+  path?: string;
+}
+
+/**
+ * Remove an exact, untouched record block. Returns `removed: false` when the
+ * block is absent or has been edited since — callers must not report success.
+ */
+export function removeBlock(content: string, block: string): { content: string; removed: boolean } {
+  const needle = block.trimEnd();
+  const idx = content.indexOf(needle);
+  if (idx < 0) return { content, removed: false };
+  let start = idx;
+  if (start > 0 && content[start - 1] === "\n" && content[start - 2] === "\n") start -= 1;
+  let end = idx + needle.length;
+  while (end < content.length && content[end] === "\n") end += 1;
+  return { content: content.slice(0, start) + content.slice(end), removed: true };
 }
 
 /** Render the rebuildable cross-article vocabulary index. */

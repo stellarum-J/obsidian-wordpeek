@@ -112,14 +112,15 @@ export class LookupPanel extends Modal {
     const btnClose = btns.createEl("button", { text: t().close });
     btnClose.addEventListener("click", () => this.close());
     const btnSave = btns.createEl("button", { text: t().collect, cls: "mod-cta" });
-    btnSave.addEventListener("click", () => void this.save(btns));
+    btnSave.addEventListener("click", () => void this.save());
   }
 
-  private async save(btns: HTMLElement) {
+  private async save(): Promise<void> {
     if (this.saving) return;
     this.saving = true;
     const { contentEl } = this;
-    const defs = this.result?.defs ?? [];
+    try {
+      const defs = this.result?.defs ?? [];
     const sense = this.selectedSense ?? (defs.length ? defs[0] : "");
     const rec = makeRecord({
       selected: cleanText(this.req.selected),
@@ -161,6 +162,11 @@ export class LookupPanel extends Modal {
     });
     const btnClose = btns2.createEl("button", { text: t().close, cls: "mod-cta" });
     btnClose.addEventListener("click", () => this.close());
+    } catch (e) {
+      // save failed (disk/permission/…) — let the user retry, button re-enables
+      this.saving = false;
+      new Notice("WordPeek：" + String((e as Error)?.message ?? e) + "——可重试");
+    }
   }
 
   onClose() {

@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
 import { expandSentence, hash8, lemmaCandidates, sanitizeFilename } from "../src/util";
+import { removeBlock, resolveSourceFile } from "../src/collection/markdown";
 import { makeRecord } from "../src/collection/model";
 import type { UsageRecord } from "../src/collection/model";
 import { newFileContent, parseWords, renderBlock } from "../src/collection/markdown";
@@ -35,6 +36,19 @@ ok("expandSentence picks the containing sentence", () => {
 ok("expandSentence returns null on honest failure", () => {
   assert.equal(expandSentence("totally different text", "missing"), null);
   assert.equal(expandSentence("", "x"), null);
+});
+
+ok("expandSentence refuses ambiguous selections (multiple occurrences)", () => {
+  assert.equal(expandSentence("one trade-off here, another trade-off there", "trade-off"), null);
+});
+
+ok("expandSentence disambiguates with the full selection", () => {
+  const block =
+    "First a trade-off appears. Later the trade-off between weight and stiffness matters.";
+  assert.equal(
+    expandSentence(block, "the trade-off between weight"),
+    "Later the trade-off between weight and stiffness matters."
+  );
 });
 
 ok("lemmaCandidates finds base forms", () => {
@@ -82,6 +96,30 @@ ok("renderBlock → parseWords roundtrip keeps word and id", () => {
 ok("block id is unique per (source, sentence, selection)", () => {
   const rec = makeRecord(sample);
   assert.ok(/^wp-[0-9a-f]{8}$/.test(rec.id));
+});
+
+ok("source file identity survives title changes (URL/path hash wins)", () => {
+  const files = ["WordPeek/记录/Old title--abcd1234.md"];
+  assert.equal(
+    resolveSourceFile(files, "WordPeek/记录", "abcd1234", "New title"),
+    "WordPeek/记录/Old title--abcd1234.md"
+  );
+  assert.equal(
+    resolveSourceFile([], "WordPeek/记录", "abcd1234", "New title"),
+    "WordPeek/记录/New title--abcd1234.md"
+  );
+});
+
+ok("removeBlock only removes the exact untouched block", () => {
+  const block = "- **x** — y\n\t- 原句：z\n\t- 备注：\n  ^wp-0123abcd";
+  const content = "# t\n\n## 采集\n\n" + block + "\n";
+  const r = removeBlock(content, block);
+  assert.ok(r.removed);
+  assert.ok(!r.content.includes("wp-0123abcd"));
+  const edited = content.replace("- **x** — y", "- **x** — y（改）");
+  const r2 = removeBlock(edited, block);
+  assert.ok(!r2.removed);
+  assert.equal(r2.content, edited);
 });
 
 console.log(`\n${passed} tests passed`);
