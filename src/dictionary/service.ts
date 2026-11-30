@@ -4,13 +4,16 @@ import { lookupOnline } from "./youdao";
 export type DefSource = "local" | "youdao";
 
 export interface DefResult {
+  /** ok: definitions found; miss: none; error/timeout: the online adapter failed */
   status: "ok" | "miss" | "error" | "timeout";
   source: DefSource | null;
   phonetic?: string;
   phoneticUs?: string;
   phoneticUk?: string;
   defs: string[];
-  /** dict source label stored with collected records */
+  /** base form the lookup was resolved through, when it differs from the query */
+  lemma?: string;
+  /** dictionary source label stored with collected records */
   label: string;
 }
 
@@ -21,7 +24,8 @@ export interface DictionaryOptions {
 
 export const LABEL_LOCAL = "ECDICT 1.0.28";
 export const LABEL_ONLINE = "有道词典（网页接口）";
-const EMPTY: DefResult = { status: "miss", source: null, defs: [], label: "（未取得释义）" };
+const LABEL_NONE = "（未取得释义）";
+const ONLINE_CACHE_LIMIT = 300;
 
 export class DictionaryService {
   private cache = new Map<string, DefResult>();
@@ -29,7 +33,6 @@ export class DictionaryService {
   constructor(private local: LocalDictionary) {}
 
   async lookup(word: string, opts: DictionaryOptions): Promise<DefResult> {
-    const key = word.toLowerCase();
     if (opts.preferLocalDict) {
       await this.local.ensure();
       const hit = this.local.lookup(word);
@@ -39,12 +42,15 @@ export class DictionaryService {
           source: "local",
           phonetic: hit.phonetic,
           defs: hit.defs,
+          lemma: hit.lemma,
           label: LABEL_LOCAL,
         };
       }
     }
+    if (!opts.youdaoEnabled) return { status: "miss", source: null, defs: [], label: LABEL_NONE };
+
+    const key = word.toLowerCase();
     if (this.cache.has(key)) return this.cache.get(key)!;
-    if (!opts.youdaoEnabled) return EMPTY;
     const online = await lookupOnline(word);
     if (online.outcome === "ok") {
       const result: DefResult = {
@@ -55,7 +61,8 @@ export class DictionaryService {
         defs: online.defs,
         label: LABEL_ONLINE,
       };
-      if (this.cache.size > 300) this.cache.clear();
+      // only successful lookups are cached: a timeout must be retried later
+      if (this.cache.size >= ONLINE_CACHE_LIMIT) this.cache.clear();
       this.cache.set(key, result);
       return result;
     }

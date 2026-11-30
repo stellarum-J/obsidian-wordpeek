@@ -1,20 +1,35 @@
 # Changelog
 
-## 1.2.0 (unreleased → tag `1.2.0`)
+Versions before 1.2.0 were used only in a single private vault and never published.
+
+## 1.2.0 (unreleased)
 
 Context collection release — collected records now preserve *where you met the word*.
 
-- **Added**: per-source collection notes — 收录原句 freezes the selected word, its original sentence, page title & URL, dictionary source, sense-confirmation status, capture time and a stable block id (`^wp-xxxxxxxx`) into one Markdown file per source article.
-- **Added**: rebuildable 词汇索引 (word → record block links) via the *重建词汇索引* command; record files remain the single source of truth.
-- **Added**: occurrence-level deduplication — identical (source, sentence, selection) saves once; the same word in another sentence is a new record.
-- **Added**: editable sentence snapshot in the lookup panel; failed extraction is shown honestly (“未取得原句”) with a manual paste option — never fabricated.
-- **Added**: sense confirmation — click a definition to mark it as the contextual sense; otherwise records store 「词典释义，语境义未确认」.
-- **Added**: save → undo (only removes the untouched block this save created) and 打开记录 (opens the record at its block).
-- **Changed**: bundled ECDICT dictionary inlined into `main.js` (lazy-parsed, 4 MB), no extra asset to install.
-- **Changed**: Web Viewer integration rebuilt — read-only selection probe + host-side context menu (Electron `context-menu` event), no page-writable action channel, no `userGesture`; re-injected per navigation; cleaned up on unload. Default off in public builds.
-- **Changed**: minAppVersion 1.4.0 → 1.9.0 (Web Viewer era; older versions untested).
-- **Internal**: TypeScript + esbuild rewrite (source of the 1.1.x single-file plugin), behavior tests, CI & release pipeline.
-- **Fixed** (code review round): the Web Viewer setting now actually attaches/detaches capture at runtime; sentence location uses the full selection and reports “未取得原句” instead of guessing on ambiguous matches; the web context is frozen at right-click (menu clicks no longer re-read the page); command lookups address only the frontmost Web Viewer tab; failed saves are retryable; undo no longer reports success when nothing was removed; a page title change no longer splits records across files (file identity = URL/path hash); the embedded dictionary's license notice ships inside `main.js`.
+### Added
+
+- **Per-source collection notes.** *Collect sentence* stores the selected word, its original sentence, the page title and URL, the dictionary source, the sense-confirmation status, the capture time and a stable block id (`^wp-xxxxxxxx`) — one Markdown file per source article.
+- **Rebuildable 词汇索引** (word → record blocks) via *Rebuild vocabulary index*. Record files remain the single source of truth.
+- **Occurrence-level deduplication.** Identical (source, sentence, selection) is written once; the same word in another sentence is a new record.
+- **Editable sentence snapshot.** A failed capture is reported as 「未取得原句」 and can be pasted — never fabricated.
+- **Sense confirmation.** Click a definition to mark it as the sense in this context; otherwise the record says 「词典释义，语境义未确认」.
+- **Undo** after collecting (removes only the untouched record it just wrote) and **Open record** (in a new tab).
+- Optional date suffix on entries; the Youdao fallback can be switched off for a fully offline plugin.
+
+### Changed
+
+- **Built-in browser:** the lookup item is added to the Web Viewer's native context menu, in page mode and in Reader mode. The page is only read (one fixed extraction script, `userGesture=false`), the context is frozen at right-click, and nothing is left inside the page. Off by default.
+- **Reading view:** right-click lookup is opt-in, because it replaces the default context menu.
+- **Sentence capture** uses the selection's exact position, so a word that occurs twice is resolved correctly; decimals and common abbreviations no longer cut the sentence short.
+- **Desktop only** (`isDesktopOnly: true`): the Web Viewer integration uses Electron's webview element. `minAppVersion` 1.4.0 → 1.9.0.
+- The bundled ECDICT dictionary is embedded in `main.js` and parsed on first lookup — the three install files are enough.
+- The base form used for a lookup is shown in the panel and stored with the record.
+- Source URLs are normalized (http/https only, tracking parameters removed) and escaped before they enter a record; page-provided text cannot smuggle markdown or block ids into notes.
+- A record file that still contains git conflict markers is never written to; the save is reported as paused.
+
+### Internal
+
+- TypeScript + esbuild rewrite of the 1.1.x single-file plugin, behavior tests, CI and a draft-release pipeline.
 
 ## 1.1.2
 
@@ -26,8 +41,8 @@ Context collection release — collected records now preserve *where you met the
 
 ## 1.1.0
 
-- Bundled offline ECDICT dictionary with lemmatization; session-cached online fallback; data source shown in the panel.
+- Bundled offline ECDICT dictionary with rule-based base forms; session-cached online fallback; data source shown in the panel.
 
 ## 1.0.0
 
-- First version: right-click lookup in editor/reading view, experimental Web Viewer support, markdown vocabulary collection (simple list append).
+- First version: right-click lookup in editor and reading view, experimental Web Viewer support, markdown vocabulary collection as a simple list.

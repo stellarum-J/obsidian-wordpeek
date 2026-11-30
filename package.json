@@ -3,20 +3,25 @@
   "version": "1.2.0",
   "description": "Look up English words and phrases as you read, and save the original context and source to Markdown in your vault.",
   "main": "dist/main.js",
+  "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/stellarum-J/obsidian-wordpeek.git"
+  },
   "scripts": {
     "build": "node esbuild.config.mjs production",
     "dev": "node esbuild.config.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "npm run build:tests && node dist/tests.js",
-    "build:tests": "node esbuild.config.mjs tests",
+    "test": "node esbuild.config.mjs tests && node dist/tests.js",
+    "verify": "node scripts/verify-release.mjs",
     "deploy": "node scripts/deploy-local.mjs"
   },
   "devDependencies": {
     "@types/node": "^20.14.0",
     "builtin-modules": "^4.0.0",
     "esbuild": "^0.23.1",
-    "obsidian": "latest",
+    "obsidian": "1.14.4",
     "typescript": "^5.5.4"
-  },
-  "license": "MIT"
+  }
 }

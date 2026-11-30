@@ -5,5 +5,5 @@
   "minAppVersion": "1.9.0",
   "description": "Right-click selected words for instant offline lookup (bundled ECDICT) with Youdao fallback, and collect the word with its original sentence and source into a Markdown vocabulary file. Experimental built-in browser support.",
   "author": "Masino",
-  "isDesktopOnly": false
+  "isDesktopOnly": true
 }

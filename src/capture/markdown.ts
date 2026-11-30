@@ -1,49 +1,51 @@
 import { Editor, TFile } from "obsidian";
 import { normalizeSpaces } from "../util";
+import { captureDomSelection, DomCapture } from "./dom";
 
-export interface NoteContext {
-  sel: string;
-  blockText: string;
+export interface NoteContext extends DomCapture {
   title: string;
   path: string;
 }
 
-/** Editor (Live Preview / source mode) capture: selection + enclosing lines. */
+/**
+ * Live Preview / source mode: selection plus the enclosing line(s). The
+ * offsets are exact only while nothing before the selection gets collapsed by
+ * whitespace normalization; otherwise they are dropped and the selection is
+ * located by search instead.
+ */
 export function captureFromEditor(editor: Editor, file: TFile): NoteContext | null {
-  const sel = String(editor.getSelection() ?? "").trim();
+  const sel = normalizeSpaces(String(editor.getSelection() ?? ""));
   if (!sel) return null;
   const from = editor.getCursor("from");
   const to = editor.getCursor("to");
-  const lines: string[] = [];
-  for (let l = from.line; l <= to.line; l++) lines.push(editor.getLine(l));
+  const rawLines: string[] = [];
+  let start = -1;
+  let end = -1;
+  let offset = 0;
+  for (let line = from.line; line <= to.line; line++) {
+    const text = editor.getLine(line);
+    if (line === from.line) start = offset + from.ch;
+    if (line === to.line) end = offset + to.ch;
+    rawLines.push(text);
+    offset += text.length + 1;
+  }
+  const raw = rawLines.join("\n");
+  const exact = start >= 0 && end > start && !/[\n\t\r]|\s{2}/.test(raw.slice(0, end));
   return {
     sel: sel.slice(0, 300),
-    blockText: normalizeSpaces(lines.join(" ")).slice(0, 4000),
+    blockText: raw,
+    start: exact ? start : -1,
+    end: exact ? end : -1,
     title: file.basename,
     path: file.path,
   };
 }
 
-/** Reading-view capture: walk the DOM from the selection anchor up to a block. */
-export function captureFromReadingView(sel: Selection): { sel: string; blockText: string } | null {
-  const text = String(sel).replace(/\s+/g, " ").trim();
-  if (!text || sel.rangeCount === 0) return null;
-  let node = sel.getRangeAt(0).startContainer;
-  let el = node.nodeType === 1 ? (node as Element) : node.parentElement;
-  let block: Element | null = null;
-  for (let up = el; up && !up.classList.contains("markdown-reading-view"); up = up.parentElement) {
-    const tag = up.tagName;
-    if (/^(P|LI|H[1-6]|BLOCKQUOTE|DD|DT|PRE|FIGCAPTION|TD|TH)$/.test(tag)) {
-      block = up;
-      break;
-    }
-    const ownText = (up.textContent ?? "").trim();
-    if (!up.querySelector("p, div, li, section, article") && ownText.length >= text.length && ownText.length <= 2000) {
-      block = up;
-    }
-  }
-  const blockText = block
-    ? normalizeSpaces(block.textContent ?? text).slice(0, 4000)
-    : text;
-  return { sel: text.slice(0, 300), blockText };
+/** Reading view of a markdown note (the selection must live inside it). */
+export function captureFromReadingView(sel: Selection | null): DomCapture | null {
+  if (!sel || sel.rangeCount === 0) return null;
+  const node = sel.getRangeAt(0).startContainer;
+  const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
+  if (!el || !el.closest(".markdown-reading-view")) return null;
+  return captureDomSelection(sel, (n) => n.classList.contains("markdown-reading-view"));
 }

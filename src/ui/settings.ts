@@ -5,7 +5,6 @@ import { t } from "../i18n";
 interface PluginHost {
   settings: WordPeekSettings;
   saveSettings(): Promise<void>;
-  syncWebCapture(): void;
 }
 
 export class WordPeekSettingTab extends PluginSettingTab {
@@ -33,21 +32,51 @@ export class WordPeekSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName(t().setLocalDict)
       .setDesc(t().setLocalDictDesc)
-      .addToggle((tg) => tg.setValue(s.preferLocalDict).onChange(async (v) => { s.preferLocalDict = v; await save(); }));
+      .addToggle((tg) =>
+        tg.setValue(s.preferLocalDict).onChange(async (v) => {
+          s.preferLocalDict = v;
+          await save();
+        })
+      );
 
     new Setting(containerEl)
       .setName(t().setYoudao)
       .setDesc(t().setYoudaoDesc)
-      .addToggle((tg) => tg.setValue(s.youdaoEnabled).onChange(async (v) => { s.youdaoEnabled = v; await save(); }));
+      .addToggle((tg) =>
+        tg.setValue(s.youdaoEnabled).onChange(async (v) => {
+          s.youdaoEnabled = v;
+          await save();
+        })
+      );
 
     new Setting(containerEl)
       .setName(t().setWebviewer)
       .setDesc(t().setWebviewerDesc)
-      .addToggle((tg) => tg.setValue(s.webviewerEnabled).onChange(async (v) => { s.webviewerEnabled = v; await save(); }));
+      .addToggle((tg) =>
+        tg.setValue(s.webviewerEnabled).onChange(async (v) => {
+          s.webviewerEnabled = v;
+          await save();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName(t().setReadingMenu)
+      .setDesc(t().setReadingMenuDesc)
+      .addToggle((tg) =>
+        tg.setValue(s.readingContextMenu).onChange(async (v) => {
+          s.readingContextMenu = v;
+          await save();
+        })
+      );
 
     new Setting(containerEl)
       .setName(t().setIncludeDate)
       .setDesc(t().setIncludeDateDesc)
-      .addToggle((tg) => tg.setValue(s.includeDate).onChange(async (v) => { s.includeDate = v; await save(); }));
+      .addToggle((tg) =>
+        tg.setValue(s.includeDate).onChange(async (v) => {
+          s.includeDate = v;
+          await save();
+        })
+      );
   }
 }

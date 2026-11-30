@@ -7,7 +7,7 @@ import { WebViewerCapture, WebContext } from "./capture/webviewer";
 import { captureFromEditor, captureFromReadingView, NoteContext } from "./capture/markdown";
 import { LookupPanel, LookupRequest } from "./ui/lookup";
 import { WordPeekSettingTab } from "./ui/settings";
-import { expandSentence, cleanText, wordCount, MAX_SELECTION_TOKENS } from "./util";
+import { cleanText, extractSentence, normalizeSourceUrl, normalizeSpaces, wordCount, MAX_SELECTION_TOKENS } from "./util";
 import { t } from "./i18n";
 
 export default class WordPeekPlugin extends Plugin {
@@ -22,35 +22,28 @@ export default class WordPeekPlugin extends Plugin {
     this.dict = new DictionaryService(this.local);
     this.repo = new CollectionRepository(this.app, this.settings.collectionFolder);
     this.web = new WebViewerCapture(
-      () => {
-        try {
-          return this.app.workspace.getLeavesOfType("webviewer");
-        } catch (e) {
-          return [];
-        }
-      },
-      () => {
-        try {
-          return this.app.workspace.getMostRecentLeaf();
-        } catch (e) {
-          return null;
-        }
-      },
-      (ctx) => void this.openWebLookup(ctx)
+      () => this.app.workspace.getLeavesOfType("webviewer"),
+      () => this.app.workspace.getMostRecentLeaf(),
+      (ctx: WebContext) => this.openWebLookup(ctx)
     );
     this.syncWebCapture();
+    const attachWeb = () => {
+      if (this.settings.webviewerEnabled) this.web.attachAll();
+    };
+    // the menu item lives on the Web Viewer class, so one pass per layout
+    // change covers every tab, including tabs opened later
     this.registerEvent(
-      this.app.workspace.on("layout-change", () => setTimeout(() => {
-        if (this.settings.webviewerEnabled) this.web.attachAll();
-      }, 600))
+      this.app.workspace.on("layout-change", () => {
+        attachWeb();
+        window.setTimeout(attachWeb, 500);
+      })
     );
 
-    // editor right-click (Live Preview editing state / source mode)
+    // editor right-click (Live Preview editing state / source mode): appended to the normal menu
     this.registerEvent(
       this.app.workspace.on("editor-menu", (menu, editor) => {
-        if (!editor.getSelection()) return;
         const file = this.app.workspace.getActiveFile();
-        if (!file) return;
+        if (!file || !editor.getSelection()) return;
         menu.addItem((item) =>
           item
             .setTitle(t().menuLookup)
@@ -64,27 +57,27 @@ export default class WordPeekPlugin extends Plugin {
       })
     );
 
-    // reading view right-click — only takes over while text is selected
+    // reading view right-click — opt-in, because it replaces the default menu
     this.registerDomEvent(document, "contextmenu", (e: MouseEvent) => this.onReadingContextMenu(e), {
       capture: true,
     });
 
     this.addCommand({
       id: "lookup-selection",
-      name: "查词释义（选中文本）",
+      name: t().lookupCommand,
       callback: () => void this.lookupAnywhere(),
     });
     this.addCommand({
       id: "lookup-webviewer",
-      name: "查词释义（内置浏览器选区）",
-      callback: () => void this.web.lookupFromCommand(),
+      name: t().webLookupCommand,
+      callback: () => void this.lookupWebFromCommand(),
     });
     this.addCommand({
       id: "rebuild-index",
-      name: "重建词汇索引",
+      name: t().rebuildCommand,
       callback: async () => {
         const r = await this.repo.rebuildIndex();
-        new Notice(`${t().rebuildDone}${r.count} 条）→ ${r.path}`);
+        new Notice(`${t().rebuildDone}${r.count}${t().rebuildCountSuffix} → ${r.path}`);
       },
     });
 
@@ -101,7 +94,7 @@ export default class WordPeekPlugin extends Plugin {
     this.syncWebCapture();
   }
 
-  /** The setting toggle must actually attach/detach the Web Viewer capture. */
+  /** The setting toggle must actually attach/detach the Web Viewer menu item. */
   syncWebCapture(): void {
     if (this.settings.webviewerEnabled && Platform.isDesktopApp) {
       this.web.attachAll();
@@ -111,17 +104,16 @@ export default class WordPeekPlugin extends Plugin {
   }
 
   private onReadingContextMenu(e: MouseEvent): void {
+    if (!this.settings.readingContextMenu) return;
     const target = e.target as Element | null;
     if (!target || typeof target.closest !== "function") return;
     if (!target.closest(".markdown-reading-view")) return;
-    const sel = window.getSelection();
-    if (!sel || sel.isCollapsed) return;
-    const cap = captureFromReadingView(sel);
+    const file = this.app.workspace.getActiveFile();
+    if (!file) return;
+    const cap = captureFromReadingView(window.getSelection());
     if (!cap) return;
     e.preventDefault();
     e.stopPropagation();
-    const file = this.app.workspace.getActiveFile();
-    if (!file) return;
     const menu = new Menu();
     menu.addItem((item) =>
       item
@@ -132,56 +124,63 @@ export default class WordPeekPlugin extends Plugin {
     menu.showAtMouseEvent(e);
   }
 
-  /** General command: editor → reading view → web viewer snapshot. */
+  /** General command: editor → reading view → frontmost Web Viewer tab. */
   private async lookupAnywhere(): Promise<void> {
+    const file = this.app.workspace.getActiveFile();
     const ae = this.app.workspace.activeEditor;
-    if (ae?.editor && ae.editor.getSelection()) {
-      const file = this.app.workspace.getActiveFile();
-      if (file) {
-        const ctx = captureFromEditor(ae.editor, file);
-        if (ctx) return void this.openNoteLookup(ctx);
-      }
+    if (file && ae?.file === file && ae.editor && ae.editor.getSelection()) {
+      const ctx = captureFromEditor(ae.editor, file);
+      if (ctx) return void this.openNoteLookup(ctx);
     }
     const domSel = window.getSelection();
-    if (domSel && !domSel.isCollapsed) {
+    if (file && domSel && !domSel.isCollapsed) {
       const cap = captureFromReadingView(domSel);
-      const file = this.app.workspace.getActiveFile();
-      if (cap && file) return void this.openNoteLookup({ ...cap, title: file.basename, path: file.path });
+      if (cap) return void this.openNoteLookup({ ...cap, title: file.basename, path: file.path });
     }
-    if (Platform.isDesktopApp && this.settings.webviewerEnabled) {
-      const handled = await this.web.lookupFromCommand();
-      if (handled) return;
-    }
+    if (Platform.isDesktopApp && this.settings.webviewerEnabled && (await this.web.lookupFromCommand())) return;
     new Notice(t().noSelection);
+  }
+
+  private async lookupWebFromCommand(): Promise<void> {
+    if (!Platform.isDesktopApp || !this.settings.webviewerEnabled) {
+      new Notice(t().webviewerOff);
+      return;
+    }
+    await this.web.lookupFromCommand();
   }
 
   private openNoteLookup(ctx: NoteContext): void {
     if (this.guardTokens(ctx.sel)) return;
-    const sentence = expandSentence(ctx.blockText, ctx.sel);
-    this.openPanel({ selected: ctx.sel, sentence, source: { kind: "note", title: ctx.title, path: ctx.path } });
+    const sentence = extractSentence(ctx.blockText, ctx.sel, offsetsOf(ctx));
+    this.openPanel({
+      selected: ctx.sel,
+      sentence,
+      source: { kind: "note", title: ctx.title, path: ctx.path },
+    });
   }
 
   private openWebLookup(ctx: WebContext): void {
     if (this.guardTokens(ctx.sel)) return;
-    const sentence = expandSentence(ctx.blockText ?? "", ctx.sel);
-    let title = ctx.title || "";
-    if (!title && ctx.url) {
+    const sentence = ctx.blockText ? extractSentence(ctx.blockText, ctx.sel, offsetsOf(ctx)) : null;
+    const url = normalizeSourceUrl(ctx.url ?? "");
+    let title = normalizeSpaces(ctx.title ?? "");
+    if (!title && url) {
       try {
-        title = new URL(ctx.url).hostname;
+        title = new URL(url).hostname;
       } catch (e) {
-        title = ctx.url.slice(0, 60);
+        title = "";
       }
     }
     this.openPanel({
       selected: ctx.sel,
       sentence,
-      source: { kind: "web", title, url: ctx.url },
+      source: { kind: "web", title: title || "untitled", url },
     });
   }
 
   private guardTokens(sel: string): boolean {
     if (wordCount(sel) > MAX_SELECTION_TOKENS) {
-      new Notice("WordPeek: > " + MAX_SELECTION_TOKENS + " tokens");
+      new Notice(t().tooLong);
       return true;
     }
     return false;
@@ -192,4 +191,12 @@ export default class WordPeekPlugin extends Plugin {
     if (!query) return;
     new LookupPanel(this.app, this, { ...req, selected: query }).open();
   }
+}
+
+/** Exact selection offsets, when the capture could provide them. */
+function offsetsOf(ctx: { start?: number; end?: number }): { start: number; end: number } | undefined {
+  const { start, end } = ctx;
+  return typeof start === "number" && typeof end === "number" && start >= 0 && end > start
+    ? { start, end }
+    : undefined;
 }

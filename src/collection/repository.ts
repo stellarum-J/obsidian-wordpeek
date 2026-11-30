@@ -1,20 +1,52 @@
 import { App, TFile, Vault, normalizePath } from "obsidian";
 import { SourceRef, UsageRecord } from "./model";
-import { newFileContent, parseWords, removeBlock, renderBlock, renderIndex, resolveSourceFile, sourceKeyHash, IndexedWord } from "./markdown";
-import { sanitizeFilename, timeStr } from "../util";
+import {
+  AppendOutcome,
+  IndexedWord,
+  appendRecord,
+  newFileContent,
+  parseWords,
+  recordListIsEmpty,
+  removeBlock,
+  renderIndex,
+  renderRecord,
+  resolveSourceFile,
+  sourceKeyHash,
+} from "./markdown";
+import { hasConflictMarkers, sanitizeFilename, timeStr } from "../util";
 
 export type SaveOutcome = "saved" | "duplicate";
+
+export interface SaveResult {
+  outcome: SaveOutcome;
+  path: string;
+  /** exact record text written; undo matches against it */
+  block: string;
+  /** true when this save created the record file */
+  created: boolean;
+}
+
+/** The record file contains unresolved git conflict markers; nothing was written. */
+export class RecordWriteError extends Error {
+  constructor(public readonly path: string) {
+    super(`unresolved conflict markers in ${path}`);
+    this.name = "RecordWriteError";
+  }
+}
 
 /**
  * Idempotent writer for per-source collection notes.
  *
- * - one markdown file per source article (title-slug + URL fingerprint);
- * - writes go through Vault.process() (atomic read-modify-write on this
- *   device) behind a per-path queue, so double clicks and concurrent panels
- *   each land exactly once;
- * - record blocks are append-only; user edits are never rewritten.
- *   Vault.process is NOT a cross-device lock — see CONTRIBUTING for the
- *   git-conflict guidance.
+ * - one markdown file per source article (title slug + URL/path fingerprint);
+ * - every write goes through Vault.process() (atomic read-modify-write on
+ *   this device) behind a per-path queue, so double clicks and concurrent
+ *   panels each land exactly once;
+ * - record blocks are append-only; user edits are never rewritten;
+ * - a file that still carries git conflict markers is left untouched: two
+ *   devices may have appended different records and the conflict must be
+ *   resolved by a person, not overwritten (design doc §8).
+ *
+ * Vault.process() is a same-device guarantee, not a cross-device lock.
  */
 export class CollectionRepository {
   private queues = new Map<string, Promise<unknown>>();
@@ -33,7 +65,7 @@ export class CollectionRepository {
   private enqueue<T>(path: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.queues.get(path) ?? Promise.resolve();
     const next = prev.then(fn, fn);
-    this.queues.set(path, next);
+    this.queues.set(path, next.catch(() => undefined));
     return next;
   }
 
@@ -44,42 +76,60 @@ export class CollectionRepository {
     return normalizePath(resolveSourceFile(files, dir, keyHash, sanitizeFilename(source.title)));
   }
 
-  async save(rec: UsageRecord, includeDate = false): Promise<{ outcome: SaveOutcome; path: string; block: string }> {
+  async save(rec: UsageRecord, includeDate = false): Promise<SaveResult> {
     const path = this.filePathFor(rec.source);
-    const block = renderBlock(rec, includeDate);
+    const block = renderRecord(rec, includeDate);
     return this.enqueue(path, async () => {
       await this.ensureParentFolder(path);
       const existing = this.app.vault.getAbstractFileByPath(path);
-      if (existing instanceof TFile) {
-        let appended = false;
-        await this.app.vault.process(existing, (content) => {
-          if (content.includes(`^${rec.id}`)) return content; // duplicate no-op
-          appended = true;
-          const sep = content.endsWith("\n") ? "" : "\n";
-          return content + sep + block + "\n";
-        });
-        return { outcome: appended ? ("saved" as const) : ("duplicate" as const), path, block };
+      if (!(existing instanceof TFile)) {
+        await this.app.vault.create(path, newFileContent(rec, block));
+        return { outcome: "saved" as const, path, block, created: true };
       }
-      await this.app.vault.create(path, newFileContent(rec, block));
-      return { outcome: "saved" as const, path, block };
+      const state: { outcome: AppendOutcome } = { outcome: "duplicate" };
+      await this.app.vault.process(existing, (content) => {
+        const r = appendRecord(content, block, rec.id);
+        state.outcome = r.outcome;
+        return r.content;
+      });
+      const outcome = state.outcome;
+      if (outcome === "conflict") throw new RecordWriteError(path);
+      return {
+        outcome: outcome === "saved" ? ("saved" as const) : ("duplicate" as const),
+        path,
+        block,
+        created: false,
+      };
     });
   }
 
   /**
-   * Undo removes only the exact block this save created, only if the user
-   * has not edited it since; otherwise content is kept and reported.
+   * Undo removes only the exact record this save created, and only if the
+   * user has not edited it since. A file created by that save is deleted
+   * again once it holds no other record.
    */
-  async undo(path: string, block: string): Promise<"undone" | "modified"> {
+  async undo(path: string, block: string, removeFileIfEmpty: boolean): Promise<"undone" | "modified"> {
     return this.enqueue(path, async () => {
       const file = this.app.vault.getAbstractFileByPath(path);
       if (!(file instanceof TFile)) return "modified";
       let removed = false;
+      let remaining = "";
       await this.app.vault.process(file, (content) => {
+        if (hasConflictMarkers(content)) return content;
         const r = removeBlock(content, block);
         removed = r.removed;
+        remaining = r.content;
         return r.content;
       });
-      return removed ? ("undone" as const) : ("modified" as const);
+      if (!removed) return "modified";
+      if (removeFileIfEmpty && recordListIsEmpty(remaining)) {
+        try {
+          await this.app.vault.delete(file);
+        } catch (e) {
+          /* the empty skeleton staying behind is harmless */
+        }
+      }
+      return "undone";
     }).catch(() => "modified" as const);
   }
 
@@ -111,8 +161,7 @@ export class CollectionRepository {
     let current = "";
     for (const seg of segments) {
       current = current ? `${current}/${seg}` : seg;
-      const found = vault.getAbstractFileByPath(current);
-      if (!found) {
+      if (!vault.getAbstractFileByPath(current)) {
         try {
           await vault.createFolder(current);
         } catch (e) {

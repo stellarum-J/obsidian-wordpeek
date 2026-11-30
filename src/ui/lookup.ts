@@ -1,9 +1,9 @@
-import { App, Modal, Notice, Setting } from "obsidian";
-import { SourceRef, makeRecord } from "../collection/model";
-import { CollectionRepository } from "../collection/repository";
+import { App, Modal, Notice } from "obsidian";
+import { makeRecord, SourceRef, UsageRecord } from "../collection/model";
+import { CollectionRepository, RecordWriteError, SaveResult } from "../collection/repository";
 import { DefResult, DictionaryService } from "../dictionary/service";
 import { WordPeekSettings } from "../settings";
-import { MAX_SELECTION_TOKENS, cleanText, wordCount } from "../util";
+import { cleanText, normalizeSpaces } from "../util";
 import { t } from "../i18n";
 
 export interface LookupRequest {
@@ -25,6 +25,7 @@ export class LookupPanel extends Modal {
   private sentence: string;
   private aborted = false;
   private saving = false;
+  private saveButton: HTMLButtonElement | null = null;
 
   constructor(
     app: App,
@@ -45,41 +46,32 @@ export class LookupPanel extends Modal {
     const query = cleanText(this.req.selected);
 
     contentEl.createEl("h4", { text: "📖 " + query });
-    const info = contentEl.createDiv();
-    info.addClass("wordpeek-phonetics");
-    info.setText("…");
+    const info = contentEl.createDiv({ cls: "wordpeek-phonetics", text: "…" });
 
     this.result = await this.plugin.dict.lookup(query, this.plugin.settings);
     if (this.aborted) return;
 
-    info.setText("");
-    const ph = contentEl.createDiv();
-    ph.addClass("wordpeek-phonetics");
     const parts: string[] = [];
     if (this.result.phonetic) parts.push("/" + this.result.phonetic + "/");
     if (this.result.phoneticUs) parts.push("US /" + this.result.phoneticUs + "/");
     if (this.result.phoneticUk) parts.push("UK /" + this.result.phoneticUk + "/");
-    if (parts.length) ph.setText(parts.join("　"));
-    else ph.setText(t().sourceLabel + "：" + this.result.label);
+    if (this.result.lemma) parts.push(t().lemmaLabel + "：" + this.result.lemma);
+    info.setText(parts.join("　"));
+
+    contentEl.createDiv({ cls: "wordpeek-status", text: t().sourceLabel + "：" + this.result.label });
 
     if (this.result.status !== "ok") {
-      const warn = contentEl.createDiv();
-      warn.addClass("wordpeek-status");
-      warn.setText(
-        this.result.status === "miss"
-          ? t().dictMiss
-          : t().dictOffline + "（" + this.result.status + "）"
-      );
+      contentEl.createDiv({
+        cls: "wordpeek-status",
+        text: this.result.status === "miss" ? t().dictMiss : t().dictOffline,
+      });
     }
 
-    // definitions — click to mark as the sense for this context
+    // definitions — click to mark the sense for this context
     if (this.result.defs.length) {
-      const list = contentEl.createDiv();
-      list.addClass("wordpeek-defs");
+      const list = contentEl.createDiv({ cls: "wordpeek-defs" });
       this.result.defs.slice(0, 8).forEach((def, i) => {
-        const row = list.createDiv();
-        row.addClass("wordpeek-def");
-        row.setText((i + 1) + ". " + def);
+        const row = list.createDiv({ cls: "wordpeek-def", text: i + 1 + ". " + def });
         row.addEventListener("click", () => {
           this.selectedSense = def;
           this.senseConfirmed = true;
@@ -87,86 +79,93 @@ export class LookupPanel extends Modal {
           row.addClass("is-selected");
         });
       });
-      const hint = contentEl.createDiv();
-      hint.addClass("wordpeek-status");
-      hint.setText(t().senseHint);
+      contentEl.createDiv({ cls: "wordpeek-status", text: t().senseHint });
     }
 
     // sentence snapshot — editable, honest when extraction failed
-    const sentLabel = contentEl.createDiv();
-    sentLabel.addClass("wordpeek-status");
-    sentLabel.setText("原句" + (this.req.sentence ? "（快照，可修改）" : "：" + t().sentenceMissing));
-    const sentArea = contentEl.createEl("textarea");
-    sentArea.addClass("wordpeek-sentence");
+    contentEl.createDiv({
+      cls: "wordpeek-status",
+      text: t().sentenceLabel + (this.req.sentence ? t().sentenceSnapshot : t().sentenceMissing),
+    });
+    const sentArea = contentEl.createEl("textarea", { cls: "wordpeek-sentence" });
     sentArea.value = this.sentence;
     sentArea.addEventListener("input", () => {
       this.sentence = sentArea.value;
     });
 
-    const dest = contentEl.createDiv();
-    dest.addClass("wordpeek-status");
-    dest.setText(t().collectTo + " " + this.plugin.repo.filePathFor(this.req.source));
+    contentEl.createDiv({
+      cls: "wordpeek-status",
+      text: t().collectTo + " " + this.plugin.repo.filePathFor(this.req.source),
+    });
 
-    const btns = contentEl.createDiv();
-    btns.addClass("wordpeek-buttons");
-    const btnClose = btns.createEl("button", { text: t().close });
-    btnClose.addEventListener("click", () => this.close());
-    const btnSave = btns.createEl("button", { text: t().collect, cls: "mod-cta" });
-    btnSave.addEventListener("click", () => void this.save());
+    const btns = contentEl.createDiv({ cls: "wordpeek-buttons" });
+    btns.createEl("button", { text: t().close }).addEventListener("click", () => this.close());
+    this.saveButton = btns.createEl("button", { text: t().collect, cls: "mod-cta" });
+    this.saveButton.addEventListener("click", () => void this.save());
   }
 
   private async save(): Promise<void> {
     if (this.saving) return;
     this.saving = true;
-    const { contentEl } = this;
+    if (this.saveButton) this.saveButton.disabled = true;
     try {
       const defs = this.result?.defs ?? [];
-    const sense = this.selectedSense ?? (defs.length ? defs[0] : "");
-    const rec = makeRecord({
-      selected: cleanText(this.req.selected),
-      query: cleanText(this.req.selected).toLowerCase(),
-      lemmas: [],
-      sentence: this.sentence.trim() || null,
-      sense: cleanText(sense) || "（未取得释义）",
-      senseConfirmed: this.senseConfirmed,
-      dictSource: this.result?.status === "ok" ? this.result.label : "（未取得释义）",
-      source: this.req.source,
-      capturedAt: new Date().toISOString(),
-    });
-    const saved = await this.plugin.repo.save(rec, this.plugin.settings.includeDate);
-    if (this.aborted) return;
-    if (saved.outcome === "duplicate") {
-      new Notice(t().duplicate);
-      this.close();
-      return;
+      // no definition tapped → the first dictionary sense, stored as "unconfirmed"
+      const sense = this.selectedSense ?? (defs.length ? defs[0] : "");
+      const selected = normalizeSpaces(this.req.selected);
+      const rec = makeRecord({
+        selected,
+        query: selected.toLowerCase(),
+        lemmas: this.result?.lemma ? [this.result.lemma] : [],
+        sentence: normalizeSpaces(this.sentence) || null,
+        sense: cleanText(sense) || "（未取得释义）",
+        senseConfirmed: this.senseConfirmed,
+        dictSource: this.result?.status === "ok" ? this.result.label : "（未取得释义）",
+        source: this.req.source,
+        capturedAt: new Date().toISOString(),
+      });
+      const saved = await this.plugin.repo.save(rec, this.plugin.settings.includeDate);
+      if (this.aborted) return;
+      if (saved.outcome === "duplicate") {
+        new Notice(t().duplicate);
+        this.close();
+        return;
+      }
+      new Notice(t().savedTo + saved.path);
+      this.showSaved(rec, saved);
+    } catch (e) {
+      // nothing written — let the user retry once the cause is fixed
+      this.saving = false;
+      if (this.saveButton) this.saveButton.disabled = false;
+      new Notice(
+        e instanceof RecordWriteError
+          ? t().conflictPaused
+          : t().saveFailed + String((e as Error)?.message ?? e)
+      );
     }
-    new Notice(t().savedTo + saved.path);
-    // success state: undo / open record / close, no navigation away
+  }
+
+  /** Success state: undo / open record / close. None of them navigates the reading tab away. */
+  private showSaved(rec: UsageRecord, saved: SaveResult): void {
+    const { contentEl } = this;
     contentEl.empty();
-    const ok = contentEl.createDiv();
-    ok.addClass("wordpeek-success");
+    const ok = contentEl.createDiv({ cls: "wordpeek-success" });
     ok.createEl("h4", { text: "✓ " + t().collected });
     ok.createEl("div", { text: saved.path });
-    const btns2 = contentEl.createDiv();
-    btns2.addClass("wordpeek-buttons");
-    const btnUndo = btns2.createEl("button", { text: t().undo });
-    btnUndo.addEventListener("click", async () => {
-      const r = await this.plugin.repo.undo(saved.path, saved.block);
-      new Notice(r === "undone" ? t().undoDone : t().undoModified);
+
+    const btns = contentEl.createDiv({ cls: "wordpeek-buttons" });
+    btns.createEl("button", { text: t().undo }).addEventListener("click", () => void this.undo(saved));
+    btns.createEl("button", { text: t().openRecord }).addEventListener("click", () => {
       this.close();
+      void this.app.workspace.openLinkText(saved.path + "#^" + rec.id, "", "tab");
     });
-    const btnOpen = btns2.createEl("button", { text: t().openRecord });
-    btnOpen.addEventListener("click", () => {
-      void this.app.workspace.openLinkText(saved.path + "#^" + (rec.id), "");
-      this.close();
-    });
-    const btnClose = btns2.createEl("button", { text: t().close, cls: "mod-cta" });
-    btnClose.addEventListener("click", () => this.close());
-    } catch (e) {
-      // save failed (disk/permission/…) — let the user retry, button re-enables
-      this.saving = false;
-      new Notice("WordPeek：" + String((e as Error)?.message ?? e) + "——可重试");
-    }
+    btns.createEl("button", { text: t().close, cls: "mod-cta" }).addEventListener("click", () => this.close());
+  }
+
+  private async undo(saved: SaveResult): Promise<void> {
+    const r = await this.plugin.repo.undo(saved.path, saved.block, saved.created);
+    new Notice(r === "undone" ? t().undoDone : t().undoModified);
+    this.close();
   }
 
   onClose() {

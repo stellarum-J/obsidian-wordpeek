@@ -4,7 +4,8 @@ import { cleanText, lemmaCandidates } from "../util";
 export interface LocalHit {
   phonetic: string;
   defs: string[];
-  matched: string;
+  /** base form the lookup was resolved through, when it differs from the query */
+  lemma?: string;
   /** upstream dictionary release this asset was generated from */
   source: string;
 }
@@ -18,10 +19,6 @@ export class LocalDictionary {
   private failed = false;
   private loading: Promise<boolean> | null = null;
   readonly source = "ECDICT 1.0.28";
-
-  get ready(): boolean {
-    return this.dict !== null;
-  }
 
   get available(): boolean {
     return this.dict !== null && !this.failed;
@@ -46,16 +43,20 @@ export class LocalDictionary {
     return this.loading;
   }
 
+  /**
+   * Exact entries always win ("better" is its own entry). Only words the
+   * subset does not list are resolved through rule-guessed base forms.
+   */
   lookup(word: string): LocalHit | null {
     if (!this.dict) return null;
     const lc = word.toLowerCase();
-    let matched = lc;
     let entry = Object.prototype.hasOwnProperty.call(this.dict, lc) ? this.dict[lc] : null;
+    let lemma: string | undefined;
     if (!entry) {
       for (const cand of lemmaCandidates(lc)) {
         if (Object.prototype.hasOwnProperty.call(this.dict, cand)) {
           entry = this.dict[cand];
-          matched = cand;
+          lemma = cand;
           break;
         }
       }
@@ -66,6 +67,6 @@ export class LocalDictionary {
       .map(cleanText)
       .filter(Boolean);
     if (!defs.length) return null;
-    return { phonetic: cleanText(entry[0]), defs, matched, source: this.source };
+    return { phonetic: cleanText(entry[0]), defs, lemma, source: this.source };
   }
 }

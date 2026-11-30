@@ -2,97 +2,136 @@
 
 Look up English words and phrases as you read, and save the original context and source to Markdown in your vault.
 
-**Offline-first.** A bundled ECDICT subset (57.8k entries with phonetics and Chinese glosses) answers in milliseconds with zero network traffic; Youdao covers whatever it doesn't know. Collecting a word freezes its original sentence, page title and URL into a per-article Markdown note — so you can find your way back to where you met it.
+> **Status: pre-release.** The code is type-checked and unit-tested, but hands-on verification inside Obsidian is still in progress. Not yet in the community directory.
 
-> 中文文档：[README.zh-CN.md](./README.zh-CN.md)
+中文说明：[README.zh-CN.md](./README.zh-CN.md)
 
-## How it works
+## What it does
 
-1. **Select** a word or phrase — in a markdown note (Live Preview / Reading view), or on a webpage in Obsidian's built-in browser (desktop).
-2. **Right-click → 📖 查词释义** (or use the command / hotkey).
-3. A compact panel shows phonetics, definitions and the **captured original sentence** (editable). Click a definition to mark it as the sense for this context, or leave it as "dictionary default, context sense unconfirmed".
-4. **收录原句** appends a usage record to the note for that source article — no navigation, no interruption:
-
-   ```markdown
-   - **trade-off** — 权衡；取舍
-     - 原句：A lighter frame involves a trade-off between weight and stiffness.
-     - 释义：用户确认（ECDICT 1.0.28）
-     - 查询：trade-off（原形候选：—）
-     - 来源：[Sample engineering article](https://example.org/sample)
-     - 采集：2026-11-17 13:00
-     - 备注：
-     ^wp-a1b2c3d4
-   ```
-
-Each source article gets **one file** (title-slug + URL fingerprint), so reviewing after reading is natural and notes never explode into fragments. A rebuildable **词汇索引** links every word back to its exact record block. Duplicate protection is per *occurrence*: double-clicking saves once; the same word in another sentence is a new, legitimate record.
+1. **Select** a word or phrase, right-click, choose **Look up**.
+   - In a note's editor (Live Preview / source mode) the item is added to the normal context menu.
+   - On a web page in Obsidian's built-in browser (Web Viewer) the item is added to the page's native context menu, in page mode and in Reader mode. This part is experimental and off by default — see [Built-in browser support](#built-in-browser-support-experimental).
+2. A compact panel shows phonetics, the definitions, the base form the lookup was resolved through, the dictionary source, and the **sentence the word came from** (editable).
+3. Click a definition to mark it as the sense in this context. If you do not, the record says so honestly: *dictionary default, context sense unconfirmed*.
+4. **Collect sentence** appends the usage to a Markdown note for that source article. Nothing else moves — the page keeps its scroll position.
 
 Looking up without collecting never touches your notes.
 
+### Looking up is offline first
+
+A bundled ECDICT subset (57,841 entries with phonetics and Chinese glosses) answers locally. Words the subset does not list are resolved through rule-guessed base forms (`pumas → puma`, `wolves → wolf`, `running → run`); the base form is shown in the panel so the guess is visible. An optional Youdao fallback covers what the dictionary does not know. No API key, no account.
+
+### Collecting records an occurrence, in plain Markdown
+
+```markdown
+- **trade-off** — 权衡；取舍
+	- 原句：A lighter frame involves a trade-off between weight and stiffness.
+	- 释义：词典释义，语境义未确认（ECDICT 1.0.28）
+	- 查询：trade-off（原形候选：—）
+	- 来源：[Sample engineering article](https://example.org/sample)
+	- 采集：2026-11-17 13:00
+	- 备注：
+
+  ^wp-a1b2c3d4
+```
+
+*(The example is self-written.)*
+
+- **One file per source article**, so the words you met in one piece stay together.
+- **The sentence is the real one.** It is taken from the selection's exact position in its paragraph — a word that occurs twice is still resolved correctly, and decimals or abbreviations do not cut the sentence short. When no sentence can be captured (PDF, canvas, cross-origin frame) the record says `未取得原句` and you can paste one. WordPeek never invents an example.
+- **Deduplication is per occurrence.** The same spot collected twice is written once. The same word in another sentence is a new, legitimate record.
+- **Every record has a stable block id**, and a rebuildable index links each word back to its records.
+- After collecting you get **Undo** (removes only the untouched record it just wrote) and **Open record** (in a new tab).
+
 ## Installation
 
-Not yet in the official community store.
+Not yet in the community directory.
 
-- **Manual**: copy `main.js`, `manifest.json`, `styles.css` into `<vault>/.obsidian/plugins/wordpeek/`, then enable *WordPeek* in Settings → Community plugins. The dictionary is embedded in `main.js` — nothing else to copy.
-- **BRAT**: add this repository (once published).
+- **Manual:** create `<vault>/.obsidian/plugins/wordpeek/` and copy `main.js`, `manifest.json` and `styles.css` into it, then enable *WordPeek* under Settings → Community plugins. The dictionary is embedded in `main.js` — there is nothing else to copy.
+- **BRAT:** add this repository as a beta plugin.
+
+## Usage
+
+| Where | How |
+|---|---|
+| Editor (Live Preview / source mode) | Select → right-click → **Look up** |
+| Reading view | Off by default. Turn on *Right-click lookup in Reading view* in the settings (it replaces the default menu for selections), or use the command |
+| Web Viewer, page mode | Select → right-click → **Look up** in the native menu (enable in settings first) |
+| Web Viewer, Reader mode | Same |
+| Anywhere | Command palette: **WordPeek: Look up selected text** / **Look up selection in built-in browser** — bind a hotkey |
+
+Commands: *Look up selected text*, *Look up selection in built-in browser*, *Rebuild vocabulary index*.
+
+## Where the data lives
+
+```text
+<collection folder>/                 default: WordPeek
+  词汇索引.md                         rebuildable index — word → record blocks
+  记录/
+    <page title>--<fingerprint>.md    one file per source article
+```
+
+Record files are the single source of truth and are yours to edit. The index is derived and can be rebuilt at any time. Everything is plain Markdown: uninstalling the plugin leaves your records readable.
 
 ## Settings
 
 | Setting | Default | Description |
 |---|---|---|
-| Collection folder | `WordPeek` | Records live under `<folder>/记录/`, with 词汇索引.md at the top level; folders are created on demand |
-| Prefer bundled dictionary | on | Local ECDICT first, online only for misses |
-| Youdao online fallback | on | Sends only the queried word; unofficial public endpoint, no stability guarantee — can be turned off |
-| Built-in browser lookup | **off** | Experimental Web Viewer support (desktop). Off by default: it relies on undocumented APIs — enable explicitly if you want it |
-| Append date to entries | off | Adds `（YYYY-MM-DD）` to the entry headline |
-
-Commands: *查词释义（选中文本）*, *查词释义（内置浏览器选区）*, *重建词汇索引* — hotkey-assignable.
-
-## The bundled dictionary
-
-Generated from [ECDICT](https://github.com/skywind3000/ECDICT) 1.0.28 (MIT) — exam word lists (中考/高考/CET4/6/考研/TOEFL/IELTS/GRE) plus BNC/COCA top-60k, Chinese gloss preferred, ~57.8k entries inlined into `main.js` as a string and parsed lazily on first lookup (startup never pays for it). Provenance, regeneration and hashing: [DICTIONARY.md](./DICTIONARY.md).
+| Collection folder | `WordPeek` | Records go to `<folder>/记录/`; folders are created on demand |
+| Prefer bundled dictionary | on | Local lookup first, online only for misses |
+| Youdao online fallback | on | Sends only the queried word. Unofficial endpoint without stability guarantees — turn it off any time |
+| Built-in browser lookup | **off** | Experimental; opt in explicitly |
+| Right-click lookup in Reading view | off | Replaces the default context menu for selections in Reading view |
+| Append date to entries | off | Adds `（YYYY-MM-DD）` after the definition |
 
 ## Platform support
 
-| Platform | Markdown lookup & collection | Web Viewer lookup |
-|---|---|---|
-| Windows / macOS / Linux | ✅ | ✅ (experimental) |
-| iOS / Android | via command; collected notes are plain Markdown and read fine on mobile | — (Web Viewer is desktop-only) |
+**Desktop only** (Windows, macOS, Linux). The built-in browser integration uses Electron's `<webview>` element, which exists only on desktop, so `isDesktopOnly` is set. Collected notes are ordinary Markdown and read fine on mobile.
 
-`minAppVersion` 1.9.0. Tested on Obsidian 1.14.x / Windows. Mobile editor integration has **not** been verified on touch devices yet.
+Verified inside Obsidian on: *(in progress — see status above)*. `minAppVersion` is 1.9.0, when the Web Viewer was introduced.
 
-## Known limitations
+## Built-in browser support (experimental)
 
-- Lookups cover **words and phrases up to 12 tokens**; no full-sentence translation.
-- The Web Viewer integration uses **undocumented Obsidian internals** (Electron `<webview>` events + read-only script injection). An Obsidian update can break it; the plugin degrades gracefully and markdown lookup is unaffected. It is disclosed as experimental and disabled by default.
-- Youdao's endpoint is an **unofficial public API**; if it changes, only the online fallback degrades. No sentence translations, no promises of unlimited availability.
-- Cross-origin iframes, PDFs and canvas text are not captured — the panel shows "no sentence captured" and lets you paste one instead of inventing it.
-- `Vault.process()` is a same-device guarantee, not a cross-device lock; simultaneous edits on two devices merge through git like any other notes.
+Obsidian does not offer a plugin API for the Web Viewer. WordPeek adds its menu item by extending the method Obsidian's Web Viewer view uses to build its own context menu. This relies on undocumented internals:
+
+- When an Obsidian update changes them, the menu item stops appearing. Note lookups and all collected records are unaffected, and the command-palette lookup keeps working.
+- The page is only ever **read**. A fixed script extracts the selected text, its paragraph, the page title and the URL — it never runs page-provided code, and nothing is left behind in the page.
+- The context is frozen at the moment you right-click, so a navigation between right-click and menu-click cannot substitute another page's text.
+
+Not captured: pop-up windows, PDFs, canvas text and cross-origin frames — the panel then reports that no sentence was captured.
+
+## Network use
+
+With the default settings, a word missing from the bundled dictionary is sent to **Youdao Dictionary** (`https://dict.youdao.com/jsonapi`) — only the queried word or phrase, never your sentence, URL or notes. The request comes from your machine directly. Turn *Youdao online fallback* off for a fully offline plugin.
 
 ## Privacy
 
-- Bundled-dictionary hits never leave your machine.
-- Fallback queries send **only the queried word** to `dict.youdao.com` — never your sentence, URL or notes.
-- No API keys, no accounts, no telemetry. Records are plain Markdown you fully own.
+No API keys, no accounts, no telemetry. Everything else stays on your machine.
+
+## Bundled dictionary
+
+Generated from [ECDICT](https://github.com/skywind3000/ECDICT) 1.0.28 (MIT): the exam word lists (中考 / 高考 / CET-4 / CET-6 / 考研 / TOEFL / IELTS / GRE) plus the 60,000 most frequent words, Chinese gloss preferred. The subset is embedded in `main.js` as a string and parsed on the first lookup, so startup does not pay for it. Upstream version, generation rules and SHA-256 hashes: [DICTIONARY.md](./DICTIONARY.md).
+
+## Known limitations
+
+- Lookups cover **words and phrases up to 12 words**. There is no sentence translation.
+- Base forms are guessed by rules. An exact dictionary entry always wins, but a word missing from the subset can resolve to another part of speech (`lives` → *life*). The panel shows the base form it used.
+- `Vault.process()` is atomic on one device only. When two devices append to the same record file, git merges them like any other notes; a file that still contains conflict markers is left untouched until you resolve it.
+- Youdao's endpoint is unofficial. If it changes, only the online fallback degrades.
 
 ## Development
 
 ```bash
 npm ci
-npm run typecheck   # tsc --noEmit
-npm test            # behavior tests for pure helpers & record format
-npm run build       # dist/main.js (dictionary embedded)
-node scripts/deploy-local.mjs --to <vaultRoot>   # copy into a vault; keep data.json
-python scripts/build-dict.py stardict.db assets/ecdict-core.json  # regenerate dictionary
+npm run typecheck
+npm test          # behavior tests for sentence capture, record format, dedupe, undo
+npm run build     # dist/main.js with the dictionary embedded
+npm run verify    # manifest / versions / bundle checks (CI runs the same)
+node scripts/deploy-local.mjs --to <vaultRoot>   # copy a build into a vault; never touches data.json
 ```
 
-CI runs typecheck → tests → build → manifest/versions/bundle checks on every push & PR. Releases are built by CI from a git tag (draft release with `main.js`, `manifest.json`, `styles.css`, `ecdict-core.json`). See [CONTRIBUTING.md](./CONTRIBUTING.md).
-
-## Review notes
-
-- Plain hand-written TypeScript bundled by esbuild; the shipped `main.js` is not minified.
-- Third-party pieces: ECDICT data (MIT, notice in [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)); Youdao unofficial web endpoint (adapter, optional, disclosed).
-- Undocumented-API surface (Web Viewer) is isolated in `src/capture/webviewer.ts`, gated behind a setting that defaults to off.
+Layout, conventions and the release process: [CONTRIBUTING.md](./CONTRIBUTING.md). CI runs typecheck → tests → build → release checks on every push and pull request; pushing a tag like `1.2.0` builds a **draft** GitHub release with the three install assets.
 
 ## License
 
-[MIT](./LICENSE) © 2026 Masino. Dictionary data © its upstream authors — see [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
+[MIT](./LICENSE) © 2026 Masino. The bundled dictionary data is © its upstream authors under MIT — see [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).

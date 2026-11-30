@@ -1,0 +1,68 @@
+name: Bug report
+description: WordPeek does not behave as documented
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report.
+        Please do **not** paste private notes, your vocabulary records or page content you would rather not share — a short made-up sentence that shows the problem is enough.
+  - type: input
+    id: obsidian
+    attributes:
+      label: Obsidian version
+      description: "Settings → About, for example 1.10.6"
+    validations:
+      required: true
+  - type: input
+    id: plugin
+    attributes:
+      label: WordPeek version
+      description: "Settings → Community plugins, for example 1.2.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - macOS
+        - Linux
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where did it happen?
+      options:
+        - Markdown note — editor (Live Preview / source mode)
+        - Markdown note — Reading view
+        - Web Viewer — page
+        - Web Viewer — Reader mode
+        - Command palette
+        - Saving or undoing a record
+        - Other / not sure
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open …
+        2. Select …
+        3. Right-click → Look up
+    validations:
+      required: true
+  - type: textarea
+    id: behaviour
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: sample
+    attributes:
+      label: Sanitized sample (optional)
+      description: For capture problems, a made-up sentence in the same shape as the real one, plus the record block it produced.

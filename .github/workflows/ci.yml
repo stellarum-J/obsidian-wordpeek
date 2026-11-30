@@ -18,17 +18,4 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      - name: Verify manifest / versions / bundle
-        run: |
-          node -e "
-            const m = require('./manifest.json');
-            const p = require('./package.json');
-            const v = require('./versions.json');
-            const fs = require('fs');
-            if (m.version !== p.version) throw new Error('manifest.version != package.json version');
-            if (!v[m.version]) throw new Error('versions.json missing entry for ' + m.version);
-            const js = fs.statSync('dist/main.js');
-            if (js.size < 1000000) throw new Error('bundled dictionary missing from main.js?');
-            if (!fs.readFileSync('dist/main.js', 'utf8').includes('ECDICT 1.0.28')) throw new Error('dictionary marker missing');
-            console.log('manifest', m.version, '| main.js', js.size, 'bytes');
-          "
+      - run: node scripts/verify-release.mjs

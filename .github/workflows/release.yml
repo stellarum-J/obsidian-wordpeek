@@ -1,5 +1,6 @@
 name: Release
 
+# Tag names are the bare version, e.g. 1.2.0 (no "v" prefix).
 on:
   push:
     tags:
@@ -21,26 +22,25 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      - name: Verify manifest matches tag
+      - name: Verify tag, manifest, versions and install assets
+        env:
+          TAG: ${{ github.ref_name }}
+        run: node scripts/verify-release.mjs
+      - name: Checksums
         run: |
-          TAG="${GITHUB_REF#refs/tags/}"
-          node -e "
-            const m = require('./manifest.json');
-            if (m.version !== process.env.TAG) throw new Error('tag != manifest.version');
-          " || true
-          TAG="$TAG" node -e "
-            const m = require('./manifest.json');
-            if (m.version !== process.env.TAG) throw new Error('tag ' + process.env.TAG + ' != manifest.version ' + m.version);
-            const v = require('./versions.json');
-            if (!v[m.version]) throw new Error('versions.json missing ' + m.version);
-          "
+          cd dist
+          sha256sum main.js > SHA256SUMS.txt
+          sha256sum ../manifest.json ../styles.css | sed 's#\.\./##' >> SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      # A draft, never a published release: the assets are meant to be tried
+      # in a test vault first. The three install assets are exactly what
+      # Obsidian downloads from the release.
       - name: Create draft release
         uses: softprops/action-gh-release@v2
         with:
           draft: true
-          prerelease: false
           files: |
             dist/main.js
             manifest.json
             styles.css
-            assets/ecdict-core.json
+            dist/SHA256SUMS.txt

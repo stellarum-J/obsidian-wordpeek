@@ -4,6 +4,15 @@ import process from "process";
 
 const mode = process.argv[2] ?? "dev"; // "production" | "dev" | "tests"
 
+// The bundled dictionary ships inside main.js, so its license notice has to
+// travel with every installed copy (MIT requires the notice in copies).
+const banner = [
+  "/* WordPeek (MIT) © 2026 Masino — https://github.com/stellarum-J/obsidian-wordpeek",
+  " * Bundled dictionary data: ECDICT 1.0.28 — MIT License © 2017 Linwei",
+  " * https://github.com/skywind3000/ECDICT — full notice: THIRD_PARTY_NOTICES.md",
+  " */",
+].join("\n");
+
 const common = {
   bundle: true,
   external: ["obsidian", "electron", ...builtins],
@@ -25,25 +34,19 @@ if (mode === "tests") {
     entryPoints: ["tests/run.ts"],
     outfile: "dist/tests.js",
   });
-} else {
+} else if (mode === "dev") {
   const context = await esbuild.context({
     ...common,
     entryPoints: ["src/main.ts"],
     outfile: "dist/main.js",
-    // the bundled dictionary ships inside this file, so its license notice
-    // travels with every installed copy (MIT requires the notice in copies)
-    banner: {
-      js:
-        "/* WordPeek (MIT) © 2026 Masino — https://github.com/…/obsidian-wordpeek\n" +
-        " * Bundled dictionary data: ECDICT 1.0.28 — MIT License © 2017 Linwei\n" +
-        " * https://github.com/skywind3000/ECDICT — full notice: THIRD_PARTY_NOTICES.md\n" +
-        " */",
-    },
+    banner: { js: banner },
   });
-  if (mode === "production") {
-    await context.rebuild();
-    await context.dispose();
-  } else {
-    await context.watch();
-  }
+  await context.watch();
+} else {
+  await esbuild.build({
+    ...common,
+    entryPoints: ["src/main.ts"],
+    outfile: "dist/main.js",
+    banner: { js: banner },
+  });
 }

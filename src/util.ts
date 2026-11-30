@@ -2,12 +2,20 @@
 
 export const SCHEMA_VERSION = 1;
 export const MAX_SELECTION_TOKENS = 12;
+/** how far each side of the selected span is scanned for sentence boundaries */
+const SENTENCE_SCAN = 700;
+/** never keep more than this many characters on one side of the selection */
+const SENTENCE_KEEP = 500;
 
 export function cleanText(s: string): string {
   return String(s ?? "")
     .replace(/<\/?(em|b)>/g, "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+export function normalizeSpaces(s: string): string {
+  return String(s ?? "").replace(/\s+/g, " ").trim();
 }
 
 export function wordCount(s: string): number {
@@ -46,54 +54,6 @@ export function sanitizeFilename(title: string, fallback = "untitled"): string {
   if (s.length > 60) s = s.slice(0, 60).trim();
   // Windows forbids trailing dots/spaces on file names
   return s.replace(/[. ]+$/g, "") || fallback;
-}
-
-/**
- * Expand a selection into its containing sentence inside `blockText`
- * (the flattened text of the enclosing block element / editor line).
- * Returns null when the selection cannot be located in the block text —
- * callers must show "no sentence captured" instead of inventing one.
- */
-/**
- * Locate `needle` inside `block`; return -1 when it is absent OR ambiguous
- * (multiple occurrences — we cannot know which one the user selected, and
- * guessing would fabricate the wrong sentence).
- * Falls back to a shorter prefix only while it stays unique.
- */
-function locateUnique(block: string, needle: string): number {
-  for (const probe of [needle, needle.slice(0, 60), needle.slice(0, 30)]) {
-    if (!probe) break;
-    const first = block.indexOf(probe);
-    if (first < 0) continue;
-    const second = block.indexOf(probe, first + probe.length);
-    if (second >= 0) return -1;
-    return first;
-  }
-  return -1;
-}
-
-export function expandSentence(blockText: string, selected: string): string | null {
-  const block = normalizeSpaces(blockText);
-  const needle = normalizeSpaces(selected);
-  if (!block || !needle) return null;
-  const idx = locateUnique(block, needle);
-  if (idx < 0) return null;
-  const before = block.slice(0, idx);
-  const after = block.slice(idx + needle.length);
-  // boundaries: sentence punctuation followed by space, so abbreviations like
-  // "e.g." inside a running sentence are still best-effort (editable in UI)
-  const m1 = before.match(/[^.!?。！？;；]{0,300}$/);
-  const m2 = after.match(/^[^.!?。！？;；]{0,300}/);
-  let afterPart = m2 ? m2[0] : "";
-  // keep the terminating punctuation itself (". " boundary ate the period)
-  const stopChar = after[afterPart.length] ?? "";
-  if (/[.!?。！？;；]/.test(stopChar)) afterPart += stopChar;
-  const sentence = ((m1 ? m1[0] : "") + needle + afterPart).trim();
-  return sentence || null;
-}
-
-export function normalizeSpaces(s: string): string {
-  return String(s ?? "").replace(/\s+/g, " ").trim();
 }
 
 /** Simple rule-based lemmatizer: candidate base forms for an inflected token. */
@@ -137,20 +97,208 @@ export function lemmaCandidates(w: string): string[] {
   return out;
 }
 
+/* ------------------------------------------------------------------ */
+/* Sentence extraction                                                 */
+/* ------------------------------------------------------------------ */
+
+/** A run of sentence terminators plus any closing quotes/brackets. */
+const TERMINATORS = /[.!?。！？]+["'”’）)\]」』]*/g;
+/** Tokens that end with a period without ending a sentence. */
+const ABBREVIATIONS =
+  /^(e\.g|i\.e|etc|vs|mr|mrs|ms|dr|prof|sr|jr|st|no|fig|figs|approx|cf|al|inc|ltd|co|corp|dept|est|min|max|sec|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|u\.s|u\.k|u\.n|e\.u|a\.m|p\.m|ph\.d|b\.a|m\.a|m\.d|d\.c|v\.i|x\.i)$/i;
+/** CJK text may follow a terminator without a space. */
+const CJK = /[\u3000-\u303f\u3040-\u30ff\u3400-\u9fff\uff00-\uffef]/;
+/** What follows a terminator when a new sentence starts there. */
+const SENTENCE_START = /^\s+["'“‘(\[A-Z0-9\u3000-\u303f\u3040-\u30ff\u3400-\u9fff\uff00-\uffef]/;
+
 /**
- * Escape a dynamic value used after "：" inside a markdown list item.
- * Covers list markers, headings, quotes, block refs, wikilinks and inline code.
+ * Whether the word right before a terminator at `end` looks like an
+ * abbreviation or an initial ("e.g", "Dr", "U.S", "J.") rather than the last
+ * word of a sentence.
  */
-export function escapeInlineValue(s: string): string {
-  return String(s ?? "")
-    .replace(/`/g, "'")
-    .replace(/\[\[/g, "\\[\\[")
-    .replace(/\\u0000/g, " ")
-    .replace(/^\s*([-*+]\s+)/, "")
-    .replace(/\s*\^wp-[0-9a-f]{8}\s*$/g, "");
+function endsWithAbbreviation(text: string, end: number): boolean {
+  const m = /(?:^|[^A-Za-z])([A-Za-z][A-Za-z.]*)$/.exec(text.slice(0, end));
+  if (!m) return false;
+  const token = m[1];
+  return token.includes(".") || token.length === 1 || ABBREVIATIONS.test(token);
 }
 
-/** Escape a value used inside YAML frontmatter (single-line, quote-wrapped by caller). */
+export interface Boundary {
+  index: number;
+  /** true when no boundary was found within the scan window */
+  open: boolean;
+}
+
+/** Where, in `before`, the sentence containing the selection starts. */
+export function sentenceStartIndex(before: string): Boundary {
+  const win = before.length > SENTENCE_SCAN ? before.slice(-SENTENCE_SCAN) : before;
+  let best = 0;
+  for (const m of win.matchAll(TERMINATORS)) {
+    const at = m.index ?? 0;
+    const end = at + m[0].length;
+    if (end >= win.length) break; // the selection follows a terminator with no gap
+    if (CJK.test(win[end])) {
+      best = end; // CJK text starts the next sentence without a space
+      continue;
+    }
+    if (!/\s/.test(win[end])) continue; // "3.5", "e.g.x" — not a boundary
+    if (endsWithAbbreviation(win, at)) continue;
+    const rest = win.slice(end);
+    if (!/^\s*$/.test(rest) && !SENTENCE_START.test(rest)) continue;
+    best = end;
+  }
+  return { index: before.length - win.length + best, open: best === 0 && win.length < before.length };
+}
+
+/** How much of `after` belongs to the sentence (terminator included). */
+export function sentenceEndIndex(after: string): Boundary {
+  const win = after.length > SENTENCE_SCAN ? after.slice(0, SENTENCE_SCAN) : after;
+  for (const m of win.matchAll(TERMINATORS)) {
+    const at = m.index ?? 0;
+    const end = at + m[0].length;
+    const next = win[end];
+    if (next !== undefined && !/\s/.test(next) && !CJK.test(next)) continue;
+    if (endsWithAbbreviation(win, at)) continue;
+    return { index: end, open: false };
+  }
+  return { index: win.length, open: win.length < after.length };
+}
+
+/**
+ * Locate `needle` inside `block`; return -1 when it is absent OR ambiguous
+ * (multiple occurrences — we cannot know which one the user selected, and
+ * guessing would capture the wrong sentence). Falls back to a shorter prefix
+ * only while it stays unique.
+ */
+function locateUnique(block: string, needle: string): number {
+  for (const probe of [needle, needle.slice(0, 60), needle.slice(0, 30)]) {
+    if (!probe) break;
+    const first = block.indexOf(probe);
+    if (first < 0) continue;
+    if (block.indexOf(probe, first + probe.length) >= 0) return -1;
+    return first;
+  }
+  return -1;
+}
+
+export interface SelectionOffsets {
+  start: number;
+  end: number;
+}
+
+/**
+ * Expand a selection into its containing sentence.
+ *
+ * `offsets` (when present and consistent with the text) pinpoint the
+ * selection, so a word that occurs several times is still resolved exactly.
+ * Without offsets the selection is located by search and an ambiguous match
+ * yields null. A null result always means "no sentence captured" — callers
+ * must never invent one. Boundaries ignore decimals ("3.5") and common
+ * abbreviations ("e.g.", "Dr.").
+ */
+export function extractSentence(
+  blockText: string,
+  selected: string,
+  offsets?: SelectionOffsets
+): string | null {
+  const needle = normalizeSpaces(selected);
+  if (!blockText || !needle) return null;
+
+  let text: string;
+  let start: number;
+  let end: number;
+  const o = offsets;
+  if (
+    o &&
+    Number.isInteger(o.start) &&
+    Number.isInteger(o.end) &&
+    o.start >= 0 &&
+    o.end > o.start &&
+    o.end <= blockText.length &&
+    normalizeSpaces(blockText.slice(o.start, o.end)) === needle
+  ) {
+    text = blockText;
+    start = o.start;
+    end = o.end;
+  } else {
+    text = normalizeSpaces(blockText);
+    const idx = locateUnique(text, needle);
+    if (idx < 0) return null;
+    start = idx;
+    end = idx + needle.length;
+  }
+
+  const from = sentenceStartIndex(text.slice(0, start));
+  const to = sentenceEndIndex(text.slice(end));
+  const lead = text.slice(from.index, start);
+  const trail = text.slice(end, end + to.index);
+  const leadKept = lead.length > SENTENCE_KEEP ? "…" + lead.slice(-SENTENCE_KEEP) : lead;
+  const trailKept = trail.length > SENTENCE_KEEP ? trail.slice(0, SENTENCE_KEEP) + "…" : trail;
+  return normalizeSpaces(leadKept + text.slice(start, end) + trailKept) || null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Markdown / URL safety                                               */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Make a dynamic value safe as inline text inside a markdown list item:
+ * single line, no backticks, no emphasis markers, no raw HTML, no wikilinks,
+ * no list or block-id syntax smuggled in from page content.
+ */
+export function escapeInlineValue(s: string): string {
+  return normalizeSpaces(s)
+    .replace(/`/g, "'")
+    .replace(/\*/g, "\\*")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/\[\[/g, "\\[\\[")
+    .replace(/\]\]/g, "\\]\\]")
+    .replace(/\^wp-[0-9a-f]{8}/g, "")
+    .replace(/^[-+]\s+/, "")
+    .trim();
+}
+
+/** Safe inside a double-quoted YAML scalar. */
 export function escapeYamlValue(s: string): string {
-  return String(s ?? "").replace(/[\r\n]+/g, " ").replace(/"/g, "'");
+  return String(s ?? "")
+    .replace(/[\r\n]+/g, " ")
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, "'")
+    .trim();
+}
+
+const TRACKING_PARAMS =
+  /^(utm_[a-z0-9_]+|fbclid|gclid|dclid|_ga|_gl|mc_cid|mc_eid|igshid|msclkid|yclid|twclid|oly_anon_id|oly_enc_id)$/i;
+
+/**
+ * Keep only usable http(s) URLs and drop well-known tracking parameters, so
+ * the same article opened with and without a campaign tag is one source.
+ * Returns "" for anything that is not an http(s) URL.
+ */
+export function normalizeSourceUrl(raw: string): string {
+  let u: URL;
+  try {
+    u = new URL(String(raw ?? "").trim());
+  } catch (e) {
+    return "";
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+  for (const key of Array.from(u.searchParams.keys())) {
+    if (TRACKING_PARAMS.test(key)) u.searchParams.delete(key);
+  }
+  return u.href;
+}
+
+/** Markdown-link-safe form of a URL (spaces and parentheses percent-encoded). */
+export function markdownLinkUrl(url: string): string {
+  return String(url ?? "")
+    .replace(/ /g, "%20")
+    .replace(/\(/g, "%28")
+    .replace(/\)/g, "%29");
+}
+
+/** Unresolved git conflict markers — never write into such a file automatically. */
+export function hasConflictMarkers(content: string): boolean {
+  return /^(?:<{7} |>{7} |\|{7} )|^={7}[ \t]*$/m.test(content);
 }
