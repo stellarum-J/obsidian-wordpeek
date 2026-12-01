@@ -1,6 +1,6 @@
 name: Release
 
-# Tag names are the bare version, e.g. 1.2.0 (no "v" prefix).
+# Tag names are the bare version, e.g. 1.2.1 (no "v" prefix).
 on:
   push:
     tags:
@@ -8,17 +8,20 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: "22"
           cache: npm
       - run: npm ci
+      - run: npm run lint
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
@@ -26,21 +29,28 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: node scripts/verify-release.mjs
-      - name: Checksums
-        run: |
-          cd dist
-          sha256sum main.js > SHA256SUMS.txt
-          sha256sum ../manifest.json ../styles.css | sed 's#\.\./##' >> SHA256SUMS.txt
-          cat SHA256SUMS.txt
-      # A draft, never a published release: the assets are meant to be tried
-      # in a test vault first. The three install assets are exactly what
-      # Obsidian downloads from the release.
-      - name: Create draft release
-        uses: softprops/action-gh-release@v2
+      - name: Release notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: node scripts/release-notes.mjs "$TAG" > dist/RELEASE_NOTES.md
+      # Provenance for the files Obsidian downloads: users can verify that
+      # the assets were built from this repository.
+      - name: Attest build provenance
+        uses: actions/attest@v4
         with:
-          draft: true
-          files: |
+          subject-path: |
             dist/main.js
-            manifest.json
             styles.css
-            dist/SHA256SUMS.txt
+      # A draft, never a published release: the assets are meant to be tried
+      # in a test vault first. Only the three install assets are attached —
+      # exactly what Obsidian downloads from the release.
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" \
+            --title "WordPeek $TAG" \
+            --draft \
+            --notes-file dist/RELEASE_NOTES.md \
+            dist/main.js manifest.json styles.css

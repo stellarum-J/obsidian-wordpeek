@@ -2,7 +2,7 @@
 
 > 英文说明：[README.md](./README.md)
 
-> **状态：预发布。** 代码已通过类型检查与单元测试，Obsidian 内的实机验证仍在进行；尚未上架官方社区目录。
+> **状态：** 已在 Obsidian 1.10.6（Windows）内实机验证，并已提交 Obsidian 官方社区目录——自动审核的意见正在处理中。上架之前请手动安装。
 
 在 Obsidian 里阅读英文时：选中单词 → 右键查词 → 把**这个词、它所在的原句和出处**一键收进你自己的 Markdown 笔记。
 
@@ -88,7 +88,7 @@
 
 **仅桌面端**（Windows、macOS、Linux）。内置浏览器接入用的是 Electron 的 `<webview>` 元素，只有桌面端有，所以声明为桌面插件。采集到的笔记是普通 Markdown，手机上照常可读。
 
-Obsidian 内实机验证：*（进行中，见顶部状态）*。`minAppVersion` 为 1.9.0（内置浏览器出现的版本）。
+Obsidian 内实机验证：**1.10.6（Windows）**。`minAppVersion` 为 1.9.0（内置浏览器出现的版本）。Obsidian 1.13 及以上版本里，设置页使用声明式设置 API；作者还在用 1.10.6，这条路尚未亲手验证过，欢迎反馈。
 
 ## 内置浏览器支持（实验性）
 
@@ -123,14 +123,15 @@ Obsidian 没有为内置浏览器提供插件 API。WordPeek 的做法是扩展�
 
 ```bash
 npm ci
+npm run lint       # 官方社区目录自动审核用的那套规则
 npm run typecheck
 npm test          # 原句提取、记录格式、去重、撤销的行为测试
 npm run build     # dist/main.js（内嵌词典）
-npm run verify    # manifest / 版本映射 / 构建产物校验（CI 跑的是同一个）
+npm run verify    # manifest / 版本映射 / 包体积与内容校验
 node scripts/deploy-local.mjs --to <库根目录>   # 把构建产物复制进某个库；不动 data.json
 ```
 
-目录结构、约定与发布流程见 [CONTRIBUTING.md](./CONTRIBUTING.md)。CI 在每次推送和 PR 上跑 类型检查 → 测试 → 构建 → 发布校验；推送形如 `1.2.0` 的标签会构建一个**草稿** GitHub Release，附带三个安装文件。
+目录结构、约定与发布流程见 [CONTRIBUTING.md](./CONTRIBUTING.md)。CI 在每次推送和 PR 上跑 lint → 类型检查 → 测试 → 构建 → 发布校验；推送形如 `1.2.1` 的标签会构建一个**草稿** GitHub Release，附带三个安装文件、来源证明（attestation）和取自 CHANGELOG 的说明。
 
 ## 许可
 

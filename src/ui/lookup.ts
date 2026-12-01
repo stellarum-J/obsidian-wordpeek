@@ -140,7 +140,7 @@ export class LookupPanel extends Modal {
       new Notice(
         e instanceof RecordWriteError
           ? t().conflictPaused
-          : t().saveFailed + String((e as Error)?.message ?? e)
+          : t().saveFailed + (e instanceof Error ? e.message : String(e))
       );
     }
   }
@@ -151,7 +151,7 @@ export class LookupPanel extends Modal {
     contentEl.empty();
     const ok = contentEl.createDiv({ cls: "wordpeek-success" });
     ok.createEl("h4", { text: "✓ " + t().collected });
-    ok.createEl("div", { text: saved.path });
+    ok.createDiv({ text: saved.path });
 
     const btns = contentEl.createDiv({ cls: "wordpeek-buttons" });
     btns.createEl("button", { text: t().undo }).addEventListener("click", () => void this.undo(saved));

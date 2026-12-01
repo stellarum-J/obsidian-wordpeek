@@ -1,5 +1,5 @@
 import dictText from "../../assets/ecdict-core.json";
-import { cleanText, lemmaCandidates } from "../util";
+import { cleanText, isRecord, lemmaCandidates } from "../util";
 
 export interface LocalHit {
   phonetic: string;
@@ -10,12 +10,15 @@ export interface LocalHit {
   source: string;
 }
 
+/** word → [phonetic, gloss] */
+type DictionaryEntries = Record<string, [string, string]>;
+
 /**
  * Bundled ECDICT subset, inlined into the bundle as a JSON *string* and
  * parsed lazily on first lookup (never at Obsidian startup).
  */
 export class LocalDictionary {
-  private dict: Record<string, [string, string]> | null = null;
+  private dict: DictionaryEntries | null = null;
   private failed = false;
   private loading: Promise<boolean> | null = null;
   readonly source = "ECDICT 1.0.28";
@@ -30,10 +33,12 @@ export class LocalDictionary {
     if (!this.loading) {
       this.loading = (async () => {
         try {
-          this.dict = JSON.parse(dictText as unknown as string);
+          const parsed: unknown = JSON.parse(dictText);
+          if (!isRecord(parsed)) throw new Error("bundled dictionary is not an object");
+          this.dict = parsed as DictionaryEntries;
           return true;
-        } catch (e) {
-          console.warn("WordPeek: failed to parse bundled dictionary", e);
+        } catch {
+          console.warn("WordPeek: failed to parse the bundled dictionary; only online lookups remain");
           this.failed = true;
           this.dict = null;
           return false;

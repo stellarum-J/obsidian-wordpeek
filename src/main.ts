@@ -1,5 +1,5 @@
 import { Menu, Notice, Platform, Plugin } from "obsidian";
-import { DEFAULT_SETTINGS, WordPeekSettings } from "./settings";
+import { DEFAULT_SETTINGS, WordPeekSettings, resolveSettings } from "./settings";
 import { LocalDictionary } from "./dictionary/local";
 import { DictionaryService } from "./dictionary/service";
 import { CollectionRepository } from "./collection/repository";
@@ -18,20 +18,25 @@ export default class WordPeekPlugin extends Plugin {
   web!: WebViewerCapture;
 
   async onload() {
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    // data.json is untrusted: wrong types fall back to the defaults
+    const loaded: unknown = await this.loadData();
+    this.settings = resolveSettings(loaded);
+
     this.dict = new DictionaryService(this.local);
-    this.repo = new CollectionRepository(this.app, this.settings.collectionFolder);
+    this.repo = new CollectionRepository(this.app, () => this.settings.collectionFolder);
     this.web = new WebViewerCapture(
       () => this.app.workspace.getLeavesOfType("webviewer"),
       () => this.app.workspace.getMostRecentLeaf(),
+      () => this.settings.webviewerEnabled,
       (ctx: WebContext) => this.openWebLookup(ctx)
     );
-    this.syncWebCapture();
-    const attachWeb = () => {
-      if (this.settings.webviewerEnabled) this.web.attachAll();
-    };
     // the menu item lives on the Web Viewer class, so one pass per layout
-    // change covers every tab, including tabs opened later
+    // change covers every tab, including tabs opened later; the item itself
+    // is only added while the setting is on
+    const attachWeb = (): void => {
+      if (Platform.isDesktopApp) this.web.attachAll();
+    };
+    attachWeb();
     this.registerEvent(
       this.app.workspace.on("layout-change", () => {
         attachWeb();
@@ -57,10 +62,17 @@ export default class WordPeekPlugin extends Plugin {
       })
     );
 
-    // reading view right-click — opt-in, because it replaces the default menu
-    this.registerDomEvent(document, "contextmenu", (e: MouseEvent) => this.onReadingContextMenu(e), {
+    // reading view right-click — opt-in, because it replaces the default menu.
+    // One listener per window, so popout windows get it as well.
+    const onContextMenu = (e: MouseEvent): void => this.onReadingContextMenu(e);
+    this.registerDomEvent(this.app.workspace.containerEl.ownerDocument, "contextmenu", onContextMenu, {
       capture: true,
     });
+    this.registerEvent(
+      this.app.workspace.on("window-open", (_leaf, win) => {
+        this.registerDomEvent(win.document, "contextmenu", onContextMenu, { capture: true });
+      })
+    );
 
     this.addCommand({
       id: "lookup-selection",
@@ -88,19 +100,9 @@ export default class WordPeekPlugin extends Plugin {
     this.web.detach();
   }
 
+  /** Settings are plain data: persisting them is all that is needed. */
   async saveSettings(): Promise<void> {
     await this.saveData(this.settings);
-    this.repo.setFolder(this.settings.collectionFolder);
-    this.syncWebCapture();
-  }
-
-  /** The setting toggle must actually attach/detach the Web Viewer menu item. */
-  syncWebCapture(): void {
-    if (this.settings.webviewerEnabled && Platform.isDesktopApp) {
-      this.web.attachAll();
-    } else {
-      this.web.detach();
-    }
   }
 
   private onReadingContextMenu(e: MouseEvent): void {
@@ -110,7 +112,8 @@ export default class WordPeekPlugin extends Plugin {
     if (!target.closest(".markdown-reading-view")) return;
     const file = this.app.workspace.getActiveFile();
     if (!file) return;
-    const cap = captureFromReadingView(window.getSelection());
+    // the selection lives in the window the click happened in (main window or popout)
+    const cap = captureFromReadingView(target.ownerDocument.getSelection());
     if (!cap) return;
     e.preventDefault();
     e.stopPropagation();
@@ -132,7 +135,7 @@ export default class WordPeekPlugin extends Plugin {
       const ctx = captureFromEditor(ae.editor, file);
       if (ctx) return void this.openNoteLookup(ctx);
     }
-    const domSel = window.getSelection();
+    const domSel = activeDocument.getSelection();
     if (file && domSel && !domSel.isCollapsed) {
       const cap = captureFromReadingView(domSel);
       if (cap) return void this.openNoteLookup({ ...cap, title: file.basename, path: file.path });
@@ -167,7 +170,7 @@ export default class WordPeekPlugin extends Plugin {
     if (!title && url) {
       try {
         title = new URL(url).hostname;
-      } catch (e) {
+      } catch {
         title = "";
       }
     }

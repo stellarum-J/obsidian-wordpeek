@@ -1,5 +1,4 @@
 import esbuild from "esbuild";
-import builtins from "builtin-modules";
 import process from "process";
 
 const mode = process.argv[2] ?? "dev"; // "production" | "dev" | "tests"
@@ -15,13 +14,18 @@ const banner = [
 
 const common = {
   bundle: true,
-  external: ["obsidian", "electron", ...builtins],
+  external: ["obsidian", "electron"],
   format: "cjs",
   target: "es2018",
   logLevel: "info",
   sourcemap: mode === "production" ? false : "inline",
   treeShaking: true,
   minify: false,
+  // The dictionary is full of Chinese glosses. Emitting them as UTF-8 keeps
+  // the bundle near the size of the data itself; the default ASCII escaping
+  // would turn every character into a six-byte \uXXXX sequence and push
+  // main.js past the 5 MB that Obsidian Sync's standard plan can handle.
+  charset: "utf8",
   // the bundled dictionary is inlined as a JSON *string* and parsed lazily on
   // first lookup, so Obsidian startup never pays the parse cost
   loader: { ".json": "text" },

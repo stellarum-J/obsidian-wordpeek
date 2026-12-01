@@ -42,7 +42,7 @@ export function hash8(input: string): string {
   return (h >>> 0).toString(16).padStart(8, "0");
 }
 
-const WIN_INVALID = /[\\/:*?"<>|#^\[\]]/g;
+const WIN_INVALID = /[\\/:*?"<>|#^[\]]/g;
 
 /** Sanitize a page title into a safe, short filename fragment. */
 export function sanitizeFilename(title: string, fallback = "untitled"): string {
@@ -109,7 +109,12 @@ const ABBREVIATIONS =
 /** CJK text may follow a terminator without a space. */
 const CJK = /[\u3000-\u303f\u3040-\u30ff\u3400-\u9fff\uff00-\uffef]/;
 /** What follows a terminator when a new sentence starts there. */
-const SENTENCE_START = /^\s+["'“‘(\[A-Z0-9\u3000-\u303f\u3040-\u30ff\u3400-\u9fff\uff00-\uffef]/;
+const SENTENCE_START = /^\s+["'“‘([A-Z0-9\u3000-\u303f\u3040-\u30ff\u3400-\u9fff\uff00-\uffef]/;
+
+/** Type guard for untrusted parsed data (JSON from a page or an API). */
+export function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
 
 /**
  * Whether the word right before a terminator at `end` looks like an
@@ -280,7 +285,7 @@ export function normalizeSourceUrl(raw: string): string {
   let u: URL;
   try {
     u = new URL(String(raw ?? "").trim());
-  } catch (e) {
+  } catch {
     return "";
   }
   if (u.protocol !== "http:" && u.protocol !== "https:") return "";

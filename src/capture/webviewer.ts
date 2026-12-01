@@ -1,6 +1,6 @@
 import { Notice } from "obsidian";
 import { captureDomSelection } from "./dom";
-import { normalizeSourceUrl, normalizeSpaces } from "../util";
+import { isRecord, normalizeSourceUrl, normalizeSpaces } from "../util";
 import { t } from "../i18n";
 
 export interface WebContext {
@@ -30,8 +30,8 @@ export interface WebContext {
  *   clicks is what they right-clicked — never a later page or selection;
  * - `executeJavaScript` is always called with userGesture=false;
  * - nothing persists inside the page: no listeners, no globals to clean up;
- * - `detach()` restores the original method, so disabling the plugin removes
- *   the menu item immediately.
+ * - the item is only added while the setting is on, and `detach()` restores
+ *   the original method when the plugin unloads.
  *
  * This relies on undocumented internals; when they change, the menu item
  * simply stops appearing and the command-palette lookup keeps working.
@@ -74,8 +74,6 @@ const CONTEXT_SCRIPT = String.raw`(() => {
       blockText = core;
       start = 0;
     }
-    pre.detach();
-    post.detach();
   }
   return JSON.stringify({
     sel: core.slice(0, 300),
@@ -87,42 +85,78 @@ const CONTEXT_SCRIPT = String.raw`(() => {
   });
 })()`;
 
-type MenuItem = Record<string, unknown>;
+/** One entry of the array the Web Viewer view turns into its native context menu. */
+interface NativeMenuItem {
+  label?: string;
+  type?: string;
+  click?: (...args: unknown[]) => void;
+  [key: string]: unknown;
+}
+
+type MenuItemsForSelection = (selectionText: string, isEditable?: boolean) => NativeMenuItem[];
+
+/** The slice of a Web Viewer view this integration relies on. Every field is checked before use. */
+type WebViewerView = {
+  mode?: unknown;
+  title?: unknown;
+  url?: unknown;
+  contentEl?: unknown;
+  readerView?: unknown;
+  webview?: unknown;
+  getViewType?: unknown;
+};
+
+interface WebviewElement {
+  executeJavaScript(code: string, userGesture?: boolean): Promise<unknown>;
+}
 
 interface Patched {
-  proto: any;
-  original: (...args: any[]) => MenuItem[];
-  wrapper: (...args: any[]) => MenuItem[];
+  proto: Record<string, unknown>;
+  original: MenuItemsForSelection;
+  wrapper: MenuItemsForSelection;
+}
+
+function text(v: unknown, max: number): string {
+  return typeof v === "string" ? v.slice(0, max) : "";
+}
+
+function isWebview(v: unknown): v is WebviewElement {
+  return isRecord(v) && typeof v.executeJavaScript === "function";
+}
+
+function viewType(view: WebViewerView): string | null {
+  try {
+    const getViewType: unknown = view.getViewType;
+    return typeof getViewType === "function" ? String((getViewType as () => unknown).call(view)) : null;
+  } catch {
+    return null;
+  }
+}
+
+function offset(v: unknown): number {
+  return typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : -1;
 }
 
 /** Treat everything a page returns as untrusted data: type-check, bound, normalize. */
 function parsePageContext(raw: unknown): WebContext | null {
   if (typeof raw !== "string" || raw === "null") return null;
-  let data: any;
+  let data: unknown;
   try {
     data = JSON.parse(raw);
-  } catch (e) {
+  } catch {
     return null;
   }
-  const sel = normalizeSpaces(String(data?.sel ?? "")).slice(0, 300);
+  if (!isRecord(data)) return null;
+  const sel = normalizeSpaces(text(data.sel, 300));
   if (!sel) return null;
-  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : -1);
   return {
     sel,
-    blockText: typeof data?.blockText === "string" ? data.blockText : "",
-    start: num(data?.start),
-    end: num(data?.end),
-    title: normalizeSpaces(String(data?.title ?? "")).slice(0, 200),
-    url: normalizeSourceUrl(String(data?.url ?? "")),
+    blockText: text(data.blockText, 9000),
+    start: offset(data.start),
+    end: offset(data.end),
+    title: normalizeSpaces(text(data.title, 200)),
+    url: normalizeSourceUrl(text(data.url, 2000)),
   };
-}
-
-function viewType(view: any): string | null {
-  try {
-    return typeof view?.getViewType === "function" ? String(view.getViewType()) : null;
-  } catch (e) {
-    return null;
-  }
 }
 
 export class WebViewerCapture {
@@ -132,79 +166,98 @@ export class WebViewerCapture {
   constructor(
     private getLeaves: () => unknown,
     private getMostRecentLeaf: () => unknown,
+    private isEnabled: () => boolean,
     private onLookup: (ctx: WebContext) => void
   ) {}
 
   /** Patch the Web Viewer view class once; afterwards every tab (present and future) carries the item. */
   attachAll(): void {
-    let leaves: any[] = [];
+    let leaves: unknown[] = [];
     try {
-      leaves = (this.getLeaves() as any[]) ?? [];
-    } catch (e) {
+      const all: unknown = this.getLeaves();
+      leaves = Array.isArray(all) ? (all as unknown[]) : [];
+    } catch {
       return;
     }
-    for (const leaf of leaves) this.patchView(leaf?.view);
+    for (const leaf of leaves) {
+      this.patchView(isRecord(leaf) ? leaf.view : null);
+    }
   }
 
-  private patchView(view: any): void {
-    const proto = view ? Object.getPrototypeOf(view) : null;
-    if (!proto || typeof proto[METHOD] !== "function") return;
+  private patchView(view: unknown): void {
+    if (typeof view !== "object" || view === null) return;
+    const proto: unknown = Object.getPrototypeOf(view);
+    if (!isRecord(proto)) return;
+    const candidate: unknown = proto[METHOD];
+    if (typeof candidate !== "function") return;
     // only patch the method on the Web Viewer class itself, never a shared base class
     if (!Object.prototype.hasOwnProperty.call(proto, METHOD)) return;
-    const original: (...args: any[]) => MenuItem[] = proto[METHOD];
-    if ((original as any)[PATCH_MARK]) return;
-    const self = this;
-    const wrapper = function (this: object, selectionText: unknown, isEditable?: unknown) {
+    if (Object.prototype.hasOwnProperty.call(candidate, PATCH_MARK)) return;
+    const original = candidate as MenuItemsForSelection;
+
+    const lookupItem = (host: unknown, selectionText: string): NativeMenuItem | null =>
+      this.isEnabled() ? this.lookupMenuItem(host, selectionText) : null;
+    // `function` on purpose: Obsidian calls it as a method of its view
+    const wrapper = function (this: unknown, selectionText: string, isEditable?: boolean): NativeMenuItem[] {
       const items = original.call(this, selectionText, isEditable) ?? [];
       try {
-        self.frozen.set(this, self.freeze(this, String(selectionText ?? "")));
-        items.push({ label: t().menuLookup, click: () => void self.emitFrozen(this) });
-      } catch (e) {
-        console.warn("WordPeek: could not add the lookup menu item", e);
+        const item = lookupItem(this, String(selectionText ?? ""));
+        if (item) items.push(item);
+      } catch {
+        console.warn("WordPeek: could not add the lookup menu item");
       }
       return items;
     };
-    (wrapper as any)[PATCH_MARK] = true;
+    Object.defineProperty(wrapper, PATCH_MARK, { value: true });
     proto[METHOD] = wrapper;
     this.patched.push({ proto, original, wrapper });
   }
 
+  /** The native-menu item for one right-click; its click resolves the context frozen below. */
+  private lookupMenuItem(host: unknown, fallbackSel: string): NativeMenuItem | null {
+    const view: WebViewerView | null = isRecord(host) ? host : null;
+    const pending = view ? this.freeze(view, fallbackSel) : Promise.resolve(null);
+    this.frozen.set(host as object, pending);
+    return { label: t().menuLookup, click: () => void this.emitFrozen(host as object) };
+  }
+
   /** Snapshot the context of `view` right now (called synchronously from the menu handler). */
-  private freeze(view: any, fallbackSel: string): Promise<WebContext | null> {
+  private freeze(view: WebViewerView, fallbackSel: string): Promise<WebContext | null> {
     const fallback: WebContext | null = fallbackSel
       ? {
           sel: normalizeSpaces(fallbackSel).slice(0, 300),
-          title: normalizeSpaces(String(view?.title ?? "")).slice(0, 200),
-          url: normalizeSourceUrl(String(view?.url ?? "")),
+          title: normalizeSpaces(text(view.title, 200)),
+          url: normalizeSourceUrl(text(view.url, 2000)),
         }
       : null;
     try {
-      if (view?.mode === "reader") return Promise.resolve(this.captureReader(view, fallback));
-      const webview = view?.webview;
-      if (webview && typeof webview.executeJavaScript === "function") {
+      if (view.mode === "reader") return Promise.resolve(this.captureReader(view, fallback));
+      const webview: unknown = view.webview;
+      if (isWebview(webview)) {
         return this.readPage(webview).then(
           (ctx) => ctx ?? fallback,
           () => fallback
         );
       }
-    } catch (e) {
-      console.warn("WordPeek: context capture failed", e);
+    } catch {
+      console.warn("WordPeek: context capture failed");
     }
     return Promise.resolve(fallback);
   }
 
-  private async readPage(webview: any): Promise<WebContext | null> {
-    const raw = await webview.executeJavaScript(CONTEXT_SCRIPT, false);
+  private async readPage(webview: WebviewElement): Promise<WebContext | null> {
+    const raw: unknown = await webview.executeJavaScript(CONTEXT_SCRIPT, false);
     return parsePageContext(raw);
   }
 
   /** Reader mode renders the page in Obsidian's own DOM: read it from the host side. */
-  private captureReader(view: any, fallback: WebContext | null): WebContext | null {
-    const win = view?.contentEl?.win ?? null;
-    const sel = win ? win.getSelection() : null;
-    const readerEl = view?.readerView ?? view?.contentEl ?? null;
-    if (!sel || sel.isCollapsed || !readerEl || typeof readerEl.contains !== "function") return fallback;
-    if (!readerEl.contains(sel.anchorNode)) return fallback;
+  private captureReader(view: WebViewerView, fallback: WebContext | null): WebContext | null {
+    if (!(view.contentEl instanceof HTMLElement)) return fallback;
+    const contentEl: HTMLElement = view.contentEl;
+    const readerEl: HTMLElement =
+      view.readerView instanceof HTMLElement ? view.readerView : contentEl;
+    const sel = contentEl.win.getSelection();
+    if (!sel || sel.isCollapsed || !readerEl.contains(sel.anchorNode)) return fallback;
     const cap = captureDomSelection(sel, (node) => node === readerEl);
     if (!cap) return fallback;
     return {
@@ -212,13 +265,13 @@ export class WebViewerCapture {
       blockText: cap.blockText,
       start: cap.start,
       end: cap.end,
-      title: normalizeSpaces(String(view?.title ?? "")).slice(0, 200),
-      url: normalizeSourceUrl(String(view?.url ?? "")),
+      title: normalizeSpaces(text(view.title, 200)),
+      url: normalizeSourceUrl(text(view.url, 2000)),
     };
   }
 
-  private async emitFrozen(view: object): Promise<void> {
-    const pending = this.frozen.get(view);
+  private async emitFrozen(host: object): Promise<void> {
+    const pending = this.frozen.get(host);
     const ctx = pending ? await pending : null;
     if (ctx && ctx.sel) this.onLookup(ctx);
     else new Notice(t().noWebSelection);
@@ -231,14 +284,8 @@ export class WebViewerCapture {
   async lookupFromCommand(): Promise<boolean> {
     const view = this.frontView();
     if (!view) {
-      let any = false;
-      try {
-        any = ((this.getLeaves() as any[]) ?? []).length > 0;
-      } catch (e) {
-        any = false;
-      }
-      if (any) new Notice(t().webviewerNotFront);
-      return any;
+      if (this.hasWebViewer()) new Notice(t().webviewerNotFront);
+      return this.hasWebViewer();
     }
     const ctx = await this.freeze(view, "");
     if (ctx && ctx.sel) this.onLookup(ctx);
@@ -246,11 +293,22 @@ export class WebViewerCapture {
     return true;
   }
 
-  private frontView(): any | null {
+  private hasWebViewer(): boolean {
     try {
-      const leaf: any = this.getMostRecentLeaf();
-      return viewType(leaf?.view) === "webviewer" ? leaf.view : null;
-    } catch (e) {
+      const all: unknown = this.getLeaves();
+      return Array.isArray(all) && (all as unknown[]).length > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  private frontView(): WebViewerView | null {
+    try {
+      const leaf: unknown = this.getMostRecentLeaf();
+      const candidate: unknown = isRecord(leaf) ? leaf.view : null;
+      const view: WebViewerView | null = isRecord(candidate) ? candidate : null;
+      return view && viewType(view) === "webviewer" ? view : null;
+    } catch {
       return null;
     }
   }

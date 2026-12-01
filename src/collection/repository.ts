@@ -1,4 +1,4 @@
-import { App, TFile, Vault, normalizePath } from "obsidian";
+import { App, TFile, TFolder, Vault, normalizePath } from "obsidian";
 import { SourceRef, UsageRecord } from "./model";
 import {
   AppendOutcome,
@@ -46,34 +46,20 @@ export class RecordWriteError extends Error {
  *   devices may have appended different records and the conflict must be
  *   resolved by a person, not overwritten (design doc §8).
  *
+ * Only the collection folder is ever listed — never the whole vault.
  * Vault.process() is a same-device guarantee, not a cross-device lock.
  */
 export class CollectionRepository {
   private queues = new Map<string, Promise<unknown>>();
 
-  constructor(private app: App, private folder: string) {}
-
-  setFolder(folder: string) {
-    this.folder = folder;
-  }
-
-  getFolder(): string {
-    return this.folder;
-  }
-
-  /** run fn serialized per file path */
-  private enqueue<T>(path: string, fn: () => Promise<T>): Promise<T> {
-    const prev = this.queues.get(path) ?? Promise.resolve();
-    const next = prev.then(fn, fn);
-    this.queues.set(path, next.catch(() => undefined));
-    return next;
-  }
+  /** `getFolder` is read on every use, so a settings change applies immediately. */
+  constructor(private app: App, private getFolder: () => string) {}
 
   filePathFor(source: SourceRef): string {
-    const dir = normalizePath(`${this.folder}/记录`);
+    const dir = this.recordDir();
     const keyHash = sourceKeyHash(source);
-    const files = this.app.vault.getMarkdownFiles().map((f) => f.path);
-    return normalizePath(resolveSourceFile(files, dir, keyHash, sanitizeFilename(source.title)));
+    const existing = this.listFiles(dir);
+    return normalizePath(resolveSourceFile(existing, dir, keyHash, sanitizeFilename(source.title)));
   }
 
   async save(rec: UsageRecord, includeDate = false): Promise<SaveResult> {
@@ -105,8 +91,8 @@ export class CollectionRepository {
 
   /**
    * Undo removes only the exact record this save created, and only if the
-   * user has not edited it since. A file created by that save is deleted
-   * again once it holds no other record.
+   * user has not edited it since. A file created by that save goes to the
+   * user's trash once it holds no other record.
    */
   async undo(path: string, block: string, removeFileIfEmpty: boolean): Promise<"undone" | "modified"> {
     return this.enqueue(path, async () => {
@@ -124,9 +110,9 @@ export class CollectionRepository {
       if (!removed) return "modified";
       if (removeFileIfEmpty && recordListIsEmpty(remaining)) {
         try {
-          await this.app.vault.delete(file);
-        } catch (e) {
-          /* the empty skeleton staying behind is harmless */
+          await this.app.fileManager.trashFile(file);
+        } catch {
+          // the empty skeleton staying behind is harmless
         }
       }
       return "undone";
@@ -135,12 +121,10 @@ export class CollectionRepository {
 
   /** Rebuild 词汇索引.md from all record files under the collection folder. */
   async rebuildIndex(): Promise<{ path: string; count: number }> {
-    const folder = normalizePath(this.folder);
+    const folder = normalizePath(this.getFolder());
     const words: IndexedWord[] = [];
-    for (const f of this.app.vault.getMarkdownFiles()) {
-      if (!f.path.startsWith(folder + "/")) continue;
-      const content = await this.app.vault.read(f);
-      words.push(...parseWords(content, f.path));
+    for (const file of this.collectMarkdown(folder)) {
+      words.push(...parseWords(await this.app.vault.read(file), file.path));
     }
     const indexPath = normalizePath(`${folder}/词汇索引.md`);
     const content = renderIndex(words, timeStr());
@@ -154,6 +138,48 @@ export class CollectionRepository {
     return { path: indexPath, count: words.length };
   }
 
+  private recordDir(): string {
+    return normalizePath(`${this.getFolder()}/记录`);
+  }
+
+  /** run fn serialized per file path */
+  private enqueue<T>(path: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.queues.get(path) ?? Promise.resolve();
+    const next = prev.then(fn, fn);
+    this.queues.set(path, next.catch(() => undefined));
+    return next;
+  }
+
+  /** Markdown files directly inside `dir` (an existing folder; otherwise []). */
+  private listFiles(dir: string): string[] {
+    const folder = this.app.vault.getAbstractFileByPath(dir);
+    if (!(folder instanceof TFolder)) return [];
+    const out: string[] = [];
+    for (const child of folder.children) {
+      if (child instanceof TFile && child.extension === "md") out.push(child.path);
+    }
+    return out;
+  }
+
+  /** Markdown files under `dir`, subfolders included. */
+  private collectMarkdown(dir: string): TFile[] {
+    const root = this.app.vault.getAbstractFileByPath(dir);
+    const out: TFile[] = [];
+    if (root instanceof TFolder) {
+      const walk = (folder: TFolder): void => {
+        for (const child of folder.children) {
+          if (child instanceof TFile) {
+            if (child.extension === "md") out.push(child);
+          } else if (child instanceof TFolder) {
+            walk(child);
+          }
+        }
+      };
+      walk(root);
+    }
+    return out;
+  }
+
   private async ensureParentFolder(path: string): Promise<void> {
     const vault: Vault = this.app.vault;
     const dir = path.replace(/\/[^/]+$/, "");
@@ -164,8 +190,8 @@ export class CollectionRepository {
       if (!vault.getAbstractFileByPath(current)) {
         try {
           await vault.createFolder(current);
-        } catch (e) {
-          /* already exists due to a concurrent creation — fine */
+        } catch {
+          // already exists due to a concurrent creation — fine
         }
       }
     }

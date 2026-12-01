@@ -7,6 +7,8 @@ import {
   normalizeSourceUrl,
   sanitizeFilename,
 } from "../src/util";
+import { DEFAULT_SETTINGS, resolveSettings } from "../src/settings";
+import { parseYoudao } from "../src/dictionary/youdao-response";
 import {
   appendRecord,
   newFileContent,
@@ -24,7 +26,7 @@ let passed = 0;
 function ok(name: string, fn: () => void): void {
   fn();
   passed++;
-  console.log("✓", name);
+  process.stdout.write(`✓ ${name}\n`);
 }
 
 /* ------------------------------ helpers ------------------------------ */
@@ -37,7 +39,7 @@ ok("hash8 is stable and differs per input", () => {
 
 ok("sanitizeFilename strips Windows-invalid characters", () => {
   const s = sanitizeFilename('a/b\\c:d*e?f"g<h>i|j#k^l[m]');
-  assert.ok(!/[\\/:*?"<>|#^\[\]]/.test(s));
+  assert.ok(!/[\\/:*?"<>|#^[\]]/.test(s));
   assert.equal(sanitizeFilename("", "x"), "x");
   assert.ok(sanitizeFilename("t".repeat(100)).length <= 60);
   assert.equal(sanitizeFilename("name... "), "name");
@@ -107,7 +109,7 @@ ok("sentence boundaries work without spaces (CJK)", () => {
 });
 
 ok("raw newlines around a selection are normalized, offsets still exact", () => {
-  const block = "First line\nhere. Second   line with\n\nword inside. Third.";
+  const block = "First line\nhere. Second" + " ".repeat(3) + "line with\n\nword inside. Third.";
   const start = block.indexOf("word");
   assert.equal(extractSentence(block, "word", { start, end: start + 4 }), "Second line with word inside.");
 });
@@ -149,7 +151,7 @@ ok("record id ignores capture time (dedup), keeps source identity", () => {
 ok("record format: blank line before and after the block id", () => {
   const rec = makeRecord(sample);
   const r = renderRecord(rec, false);
-  assert.match(r, /\n\n  \^wp-[0-9a-f]{8}\n$/);
+  assert.match(r, /\n\n {2}\^wp-[0-9a-f]{8}\n$/);
   assert.ok(r.startsWith("- **trade-off** — 权衡；取舍\n"));
   assert.ok(r.includes("\t- 原句：A lighter frame involves a trade-off between weight and stiffness."));
   assert.ok(r.includes("词典释义，语境义未确认（ECDICT 1.0.28）"));
@@ -314,4 +316,73 @@ ok("index groups by exact word and links each record block", () => {
   assert.ok(renderIndex([], "x").includes("还没有收录任何词"));
 });
 
-console.log(`\n${passed} tests passed`);
+/* ------------------------------ settings ------------------------------ */
+
+ok("resolveSettings takes over well-typed values only", () => {
+  const s = resolveSettings({
+    collectionFolder: "英语学习/网页词汇采集",
+    preferLocalDict: false,
+    youdaoEnabled: "yes", // wrong type → default
+    webviewerEnabled: true,
+    includeDate: 1, // wrong type → default
+    unknownKey: { nested: true },
+  });
+  assert.equal(s.collectionFolder, "英语学习/网页词汇采集");
+  assert.equal(s.preferLocalDict, false);
+  assert.equal(s.youdaoEnabled, DEFAULT_SETTINGS.youdaoEnabled);
+  assert.equal(s.webviewerEnabled, true);
+  assert.equal(s.readingContextMenu, DEFAULT_SETTINGS.readingContextMenu);
+  assert.equal(s.includeDate, DEFAULT_SETTINGS.includeDate);
+  assert.ok(!("unknownKey" in s));
+});
+
+ok("resolveSettings survives missing or broken data.json", () => {
+  assert.deepEqual(resolveSettings(null), DEFAULT_SETTINGS);
+  assert.deepEqual(resolveSettings(undefined), DEFAULT_SETTINGS);
+  assert.deepEqual(resolveSettings("garbage"), DEFAULT_SETTINGS);
+  assert.deepEqual(resolveSettings([1, 2]), DEFAULT_SETTINGS);
+  assert.equal(resolveSettings({ collectionFolder: "   " }).collectionFolder, DEFAULT_SETTINGS.collectionFolder);
+});
+
+/* --------------------------- online response --------------------------- */
+
+ok("parseYoudao reads dictionary senses, phonetics and fallbacks", () => {
+  const hit = parseYoudao({
+    ec: { word: [{ usphone: "ˈpuːmə", ukphone: "ˈpjuːmə", trs: [{ tr: [{ l: { i: "n. 美洲狮" } }] }] }] },
+  });
+  assert.equal(hit.outcome, "ok");
+  assert.equal(hit.phoneticUs, "ˈpuːmə");
+  assert.deepEqual(hit.defs, ["n. 美洲狮"]);
+
+  const web = parseYoudao({ web_trans: { "web-translation": [{ trans: [{ value: "权衡" }] }, { trans: [] }] } });
+  assert.deepEqual(web.defs, ["权衡"]);
+
+  const multi = parseYoudao({
+    ec: { word: [{ trs: [{ tr: [{ l: { i: ["a", "b"] } }, { l: { i: "a" } }, null] }] }] },
+  });
+  assert.deepEqual(multi.defs, ["a b", "a"]);
+  const fanyi = parseYoudao({ fanyi: "翻译" });
+  assert.deepEqual(fanyi.defs, ["翻译"]);
+});
+
+ok("parseYoudao tolerates garbage without throwing", () => {
+  const garbageList: unknown[] = [
+    null,
+    undefined,
+    42,
+    "text",
+    [],
+    {},
+    { ec: null },
+    { ec: { word: "x" } },
+    { ec: { word: [{ trs: [null, 3, { tr: "nope" }] }] } },
+    { web_trans: [] },
+  ];
+  for (const garbage of garbageList) {
+    const hit = parseYoudao(garbage);
+    assert.equal(hit.outcome, "miss");
+    assert.deepEqual(hit.defs, []);
+  }
+});
+
+process.stdout.write(`\n${passed} tests passed\n`);

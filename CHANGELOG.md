@@ -2,9 +2,22 @@
 
 Versions before 1.2.0 were used only in a single private vault and never published.
 
-## 1.2.0 (unreleased)
+## 1.2.1
 
-Context collection release — collected records now preserve *where you met the word*.
+Addresses the community directory's automated review of 1.2.0. No feature changes.
+
+- **Settings tab.** The heading is rendered with `Setting.setHeading()` (the review's one blocking error). On Obsidian 1.13 and later the tab is also defined declaratively, so its settings show up in the global settings search; older versions keep the imperative tab.
+- **Smaller install file.** `main.js` went from 6.5 MB to 4.2 MB: the bundled dictionary is emitted as UTF-8 instead of escaped ASCII, which keeps the file below the 5 MB that Obsidian Sync's standard plan can sync.
+- **Undo respects the trash.** Removing the last record of a file moves that file to the user's trash (`FileManager.trashFile`) instead of deleting it outright.
+- **No vault-wide file listing.** The plugin only looks inside its own collection folder when it resolves a record file or rebuilds the index.
+- **Popout windows.** The Reading view context-menu listener is registered per window, and the selection is read from the window the click happened in.
+- **Robust settings.** A `data.json` with values of the wrong type can no longer break the plugin; such values fall back to the defaults. Settings became plain data — turning the built-in browser lookup on or off takes effect at the next right-click.
+- **Typing.** The remaining `any` is gone from the Web Viewer integration and the Youdao parser; page and API responses are validated as unknown data.
+- **Project.** The lint rule set of the directory's review (`eslint-plugin-obsidianmd`) runs locally and in CI. The `builtin-modules` dependency is gone. Releases carry provenance attestations and release notes taken from this changelog, and no longer attach files Obsidian would not download.
+
+## 1.2.0
+
+First public release. Collected records now preserve *where you met the word*.
 
 ### Added
 

@@ -2,7 +2,7 @@
 
 Look up English words and phrases as you read, and save the original context and source to Markdown in your vault.
 
-> **Status: pre-release.** The code is type-checked and unit-tested, but hands-on verification inside Obsidian is still in progress. Not yet in the community directory.
+> **Status:** verified inside Obsidian 1.10.6 on Windows, and submitted to the Obsidian community directory — its automated review is being addressed. Until the plugin is listed, install it manually.
 
 中文说明：[README.zh-CN.md](./README.zh-CN.md)
 
@@ -88,7 +88,7 @@ Record files are the single source of truth and are yours to edit. The index is 
 
 **Desktop only** (Windows, macOS, Linux). The built-in browser integration uses Electron's `<webview>` element, which exists only on desktop, so `isDesktopOnly` is set. Collected notes are ordinary Markdown and read fine on mobile.
 
-Verified inside Obsidian on: *(in progress — see status above)*. `minAppVersion` is 1.9.0, when the Web Viewer was introduced.
+Verified inside Obsidian on: **1.10.6 (Windows)**. `minAppVersion` is 1.9.0, when the Web Viewer was introduced. On Obsidian 1.13 and later the settings tab uses the declarative settings API; that path has not been exercised by the author yet — reports are welcome.
 
 ## Built-in browser support (experimental)
 
@@ -123,14 +123,15 @@ Generated from [ECDICT](https://github.com/skywind3000/ECDICT) 1.0.28 (MIT): the
 
 ```bash
 npm ci
+npm run lint       # the rule set of the community directory's automated review
 npm run typecheck
 npm test          # behavior tests for sentence capture, record format, dedupe, undo
 npm run build     # dist/main.js with the dictionary embedded
-npm run verify    # manifest / versions / bundle checks (CI runs the same)
+npm run verify    # manifest / versions / bundle size and contents
 node scripts/deploy-local.mjs --to <vaultRoot>   # copy a build into a vault; never touches data.json
 ```
 
-Layout, conventions and the release process: [CONTRIBUTING.md](./CONTRIBUTING.md). CI runs typecheck → tests → build → release checks on every push and pull request; pushing a tag like `1.2.0` builds a **draft** GitHub release with the three install assets.
+Layout, conventions and the release process: [CONTRIBUTING.md](./CONTRIBUTING.md). CI runs lint → typecheck → tests → build → release checks on every push and pull request; pushing a tag like `1.2.1` builds a **draft** GitHub release with the three install assets, their provenance attestation and notes from the changelog.
 
 ## License
 

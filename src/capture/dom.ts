@@ -29,7 +29,9 @@ export function findBlockElement(
   stop?: (node: Element) => boolean
 ): Element | null {
   for (let up = el; up; up = up.parentElement) {
-    if (up === document.body || up === document.documentElement) return null;
+    // the document of the node itself, so this also works inside popout windows
+    const doc = up.ownerDocument;
+    if (up === doc.body || up === doc.documentElement) return null;
     if (stop && stop(up)) return null;
     if (BLOCK_TAG.test(up.tagName)) return up;
     const ownText = (up.textContent ?? "").trim();
@@ -76,12 +78,10 @@ export function captureDomSelection(
       const afterText = post.toString();
       blockText = beforeText.slice(-SIDE_LIMIT) + core + afterText.slice(0, SIDE_LIMIT);
       start = Math.min(beforeText.length, SIDE_LIMIT);
-    } catch (e) {
+    } catch {
+      // the selection does not resolve inside this block: keep the selection alone
       blockText = core;
       start = 0;
-    } finally {
-      pre.detach();
-      post.detach();
     }
   }
   return { sel: text.slice(0, 300), blockText, start, end: start + core.length };

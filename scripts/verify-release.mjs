@@ -15,6 +15,7 @@ import crypto from "node:crypto";
 
 const read = (f) => fs.readFileSync(f, "utf8");
 const exists = (f) => fs.existsSync(f);
+const MAX_MAIN_JS = 5_000_000;
 let failed = false;
 const fail = (msg) => {
   console.error(`✗ ${msg}`);
@@ -53,11 +54,18 @@ const bundle = "dist/main.js";
 if (!exists(bundle)) fail("dist/main.js missing — run the build first");
 else {
   const js = read(bundle);
+  // UTF-8 bytes on disk, not UTF-16 code units — the dictionary is mostly Chinese
+  const bytes = Buffer.byteLength(js, "utf8");
   // the dictionary is embedded, so a tiny bundle means it was dropped
-  if (js.length < 1_000_000) fail(`dist/main.js is only ${js.length} bytes — bundled dictionary missing?`);
+  if (bytes < 1_000_000) fail(`dist/main.js is only ${bytes} bytes — bundled dictionary missing?`);
+  // Obsidian Sync's standard plan cannot sync files larger than 5 MB, and the
+  // directory's review warns about it — keep the install file below that
+  if (bytes > MAX_MAIN_JS) fail(`dist/main.js is ${bytes} bytes, above the ${MAX_MAIN_JS} byte limit`);
   if (!js.includes("ECDICT 1.0.28")) fail("dist/main.js does not carry the dictionary marker");
+  // the dictionary must be emitted as UTF-8; ASCII escaping would triple its size
+  if (!js.includes("美洲狮")) fail("dist/main.js does not carry the dictionary as UTF-8 (check esbuild charset)");
   const sha = crypto.createHash("sha256").update(fs.readFileSync(bundle)).digest("hex");
-  console.log(`✓ dist/main.js ${js.length} bytes  sha256 ${sha}`);
+  console.log(`✓ dist/main.js ${bytes} bytes  sha256 ${sha}`);
 }
 
 // --- nothing private may ship ---
